@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+music_api_config.txt
+api_config.txt
+ai_config.json
+.env
+*.wav
+generated_music*.json

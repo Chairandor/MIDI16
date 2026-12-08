@@ -1,0 +1,4 @@
+API_KEY=
+MODEL_NAME=
+API_URL=https://api.siliconflow.cn/v1/chat/completions
+JSON_MODE=false
