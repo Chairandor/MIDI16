@@ -1,0 +1,29 @@
+# Local Python and AI settings
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+ai_config.json
+
+# Local Quartus / simulator state
+/.run/
+/transcript
+/fpga/par/db/
+/fpga/par/incremental_db/
+/fpga/par/output_files/*
+!/fpga/par/output_files/main.sof
+/fpga/par/pad_output/*
+!/fpga/par/pad_output/workstation.sof
+/fpga/par/compile_local.log
+/sim/*.vvp
+/sim/*.wlf
+/sim/transcript
+
+# Editor and Windows metadata
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

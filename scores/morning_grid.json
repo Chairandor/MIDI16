@@ -1,0 +1,92 @@
+{
+  "title": "四格晨光",
+  "bpm": 80,
+  "bars": 4,
+  "beats_per_bar": 4,
+  "events": [
+    {
+      "note": 60,
+      "beat": 0,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 1,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 2,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 3,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 4,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 5,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 60,
+      "beat": 6,
+      "duration_beats": 2,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 8,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 69,
+      "beat": 9,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 10,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 11,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 12,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 13,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 60,
+      "beat": 14,
+      "duration_beats": 2,
+      "velocity": 90
+    }
+  ]
+}

@@ -1,0 +1,204 @@
+{
+  "package": "fpga_music_lab_v1",
+  "created_date": "2026-11-26",
+  "fpga_target": "EP4CE10F17C8",
+  "quartus_target": "II 13.1",
+  "quartus_compilation_performed": false,
+  "files": [
+    {
+      "path": "README_一步步操作.md",
+      "sha256": "7d9b86f241cc3948e84bd7875f191b71f2a12aeeae14404c7fd1b10f1696e1c1",
+      "bytes": 15649
+    },
+    {
+      "path": "START_HERE.html",
+      "sha256": "3fb330edc8a87e9d53da32159ab7d6ca65aa40b9eb4d9f2b5b6ccfbf93574231",
+      "bytes": 21550
+    },
+    {
+      "path": "docs/DESIGN.md",
+      "sha256": "e253eee2f9a9d439bc7b045ae1b5468570deb09c829c2ca30b8b6b09f85fc03f",
+      "bytes": 6915
+    },
+    {
+      "path": "docs/TEST_RESULTS.md",
+      "sha256": "d808a59ee4fbbec8203a35812e02a3d5463e7b0ec6534393f69df28cb8dcbe1a",
+      "bytes": 3569
+    },
+    {
+      "path": "fpga/par/main.qpf",
+      "sha256": "96e48fa77e293de29fac49b78664fd6d44bf1f840d84a32d3380e6e5363065c6",
+      "bytes": 51
+    },
+    {
+      "path": "fpga/par/main.qsf",
+      "sha256": "3cebf700050d9b2084e461cac455c949ab94ca2dcbd778718327bb1025a04a73",
+      "bytes": 3556
+    },
+    {
+      "path": "fpga/par/main.sdc",
+      "sha256": "ae94a9062af517ea8c8dd1949bda1502c3362f97f571e41b15fbc679518a2bd8",
+      "bytes": 1057
+    },
+    {
+      "path": "fpga/rtl/adc_display_formatter.v",
+      "sha256": "e6d08ad7bdf46bdcddc0d84913167a1796dbc896b1ed3883d7d7aadeca949778",
+      "bytes": 760
+    },
+    {
+      "path": "fpga/rtl/at8591_acq.v",
+      "sha256": "3390bdb197505f7a079edcc4aafeb46ab27c7038375319d069e9106bb032eefe",
+      "bytes": 3802
+    },
+    {
+      "path": "fpga/rtl/binary2bcd.v",
+      "sha256": "d0df3aa47de5a69739639307288d3e91ba5b42264cbd7d3c2809a08a3e4f642d",
+      "bytes": 4708
+    },
+    {
+      "path": "fpga/rtl/i2c_dri.v",
+      "sha256": "f18fa432dcc80554ef7e2a1eba1e5d12d5bcd9699172d78556c47c295e1b60f4",
+      "bytes": 22964
+    },
+    {
+      "path": "fpga/rtl/key_debounce.v",
+      "sha256": "cde77e3b5aa5e379d52344e22044c74f8b88f89a43584d5e7ca0e24f1ec81286",
+      "bytes": 2092
+    },
+    {
+      "path": "fpga/rtl/music_engine.v",
+      "sha256": "ff92f49766318ed5d9222c985bcb0bdc16bae41337826c47b98a8e4c24a05ac8",
+      "bytes": 5276
+    },
+    {
+      "path": "fpga/rtl/music_keys.v",
+      "sha256": "272dd8e74824cb6d202b94d46f290c8123e5c04dabe50be06722f26819631a2a",
+      "bytes": 1080
+    },
+    {
+      "path": "fpga/rtl/music_packets.v",
+      "sha256": "486edc1cc7977f868f46f09226b17136625355976c85a8ce4eec1b29a04b15e1",
+      "bytes": 4272
+    },
+    {
+      "path": "fpga/rtl/seg_led.v",
+      "sha256": "00dcae1837c9359574a5d03ce256cbf889285a6f9d8e407df08a26be6ee6adcf",
+      "bytes": 12526
+    },
+    {
+      "path": "fpga/rtl/sensor_frame_buffer.v",
+      "sha256": "7454a0f6c09ea4af94f7bba397fe6b8ba831092c7231d44f6e86e7044bb943a4",
+      "bytes": 3757
+    },
+    {
+      "path": "fpga/rtl/touch_music_top.v",
+      "sha256": "b57d0e95259676661f9242d50f5929e42b65422ce9cb63cb6cd6daf4393f8e72",
+      "bytes": 5331
+    },
+    {
+      "path": "fpga/rtl/touch_uart_top.v",
+      "sha256": "ccb95f878efbb72b97a47b7890c079f584357112bc1a8e621159c416ec9de060",
+      "bytes": 4132
+    },
+    {
+      "path": "fpga/rtl/uart_core.v",
+      "sha256": "13ae54f3be43380b347d106684e5995bff6f3f7529f7fde72bece3d95e5cc236",
+      "bytes": 1045
+    },
+    {
+      "path": "fpga/rtl/uart_frame_controller.v",
+      "sha256": "1c3e2d845af882313ee2f17b8078bafc3aa218de17da6525f3f092b8763537ce",
+      "bytes": 12338
+    },
+    {
+      "path": "fpga/rtl/uart_rx.v",
+      "sha256": "93f69f2b7600283377647663b4f300689bf6c8c691bb93fbeda76405c0742a78",
+      "bytes": 3660
+    },
+    {
+      "path": "fpga/rtl/uart_tx.v",
+      "sha256": "7162723438ca632cb70b16cfcc9d1eba2792199e7d5b0e4233e3e1ee5099956a",
+      "bytes": 2830
+    },
+    {
+      "path": "host/ai_composer.py",
+      "sha256": "f3e20c80b7a43a1271da3f9053d6c97ad82c68b81d6ae439bb0f1d06f3aa0faf",
+      "bytes": 1757
+    },
+    {
+      "path": "host/ai_config.example.json",
+      "sha256": "c9dcc10db73c1d378463ab08a6d633e28df22d556de36570479a21e10613ca08",
+      "bytes": 98
+    },
+    {
+      "path": "host/install_windows.bat",
+      "sha256": "500ba9cc75194b09af23f501948fdb96e2282d063fa1587168cd4c54186c265f",
+      "bytes": 506
+    },
+    {
+      "path": "host/music_app.py",
+      "sha256": "18adcb1b9c61b69a8585a16e82ef934a86660a5c1fded4ffe6a009ff40b9bc71",
+      "bytes": 16595
+    },
+    {
+      "path": "host/music_core.py",
+      "sha256": "4ca76ecfe5a0896af4f72d10c6a2ec4f6ff1eb02f349f99c1b1070161bffcd77",
+      "bytes": 6579
+    },
+    {
+      "path": "host/requirements.txt",
+      "sha256": "7311f9663196b7b1c5eef579dd822a86468badc424e54a26afa4325c1a40920d",
+      "bytes": 28
+    },
+    {
+      "path": "host/start_windows.bat",
+      "sha256": "14bbf7dc85a940e95534dc87848c52deadbddef9ae259a8fdd92646dec13d84f",
+      "bytes": 174
+    },
+    {
+      "path": "scores/morning_grid.json",
+      "sha256": "96ee7294fa6d731ef3512ccfbbd80de1fb17cfef155957a9396049f6abfa386f",
+      "bytes": 1444
+    },
+    {
+      "path": "scores/morning_grid.wav",
+      "sha256": "e1588ead8d5444e3541944eb4c82af577bc4e280b568c2053ebf715bfbcaa9c0",
+      "bytes": 1111364
+    },
+    {
+      "path": "sim/captured_fifo.hex",
+      "sha256": "dac1339dec0ebd94ae1726fe5b1209f1088895356a31c748dc2f2d83954e7161",
+      "bytes": 1044
+    },
+    {
+      "path": "sim/captured_uart.hex",
+      "sha256": "695a9de7373065741c520e10189fefd982775b1f2a7d9caf404d86553c2bf27c",
+      "bytes": 1554
+    },
+    {
+      "path": "sim/run_sim.bat",
+      "sha256": "d0e673fc0970857ca656976f6fea40557788c2ce44290ab7838a70af2bb825f2",
+      "bytes": 837
+    },
+    {
+      "path": "sim/tb_fifo.v",
+      "sha256": "914dfa115f46b3813a7a4178b4b0096889e3233c67322bafc2b282233f2762fc",
+      "bytes": 1554
+    },
+    {
+      "path": "sim/tb_keys.v",
+      "sha256": "f9338dc7f46be24e92e0d82a7f5491174138a1acf5cb00a4c0f17f6ed4e22ea7",
+      "bytes": 946
+    },
+    {
+      "path": "sim/tb_music.v",
+      "sha256": "57c7974a423f57e08b5abd3ae298b8832c7473e951160da8c7991778323b4096",
+      "bytes": 4411
+    },
+    {
+      "path": "sim/test_music.py",
+      "sha256": "8b9eed9e6cfbad736c9a6fcea0df451e2209d452c464b71dc582bc90dccbec01",
+      "bytes": 5087
+    }
+  ]
+}
