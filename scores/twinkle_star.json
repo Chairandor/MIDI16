@@ -1,0 +1,260 @@
+{
+  "title": "小星星（C大调）",
+  "bpm": 80,
+  "bars": 12,
+  "beats_per_bar": 4,
+  "events": [
+    {
+      "note": 60,
+      "beat": 0,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 60,
+      "beat": 1,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 2,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 3,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 69,
+      "beat": 4,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 69,
+      "beat": 5,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 6,
+      "duration_beats": 2,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 8,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 9,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 10,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 11,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 12,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 13,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 60,
+      "beat": 14,
+      "duration_beats": 2,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 16,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 17,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 18,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 19,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 20,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 21,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 22,
+      "duration_beats": 2,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 24,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 25,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 26,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 27,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 28,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 29,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 30,
+      "duration_beats": 2,
+      "velocity": 90
+    },
+    {
+      "note": 60,
+      "beat": 32,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 60,
+      "beat": 33,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 34,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 35,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 69,
+      "beat": 36,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 69,
+      "beat": 37,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 67,
+      "beat": 38,
+      "duration_beats": 2,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 40,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 65,
+      "beat": 41,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 42,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 64,
+      "beat": 43,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 44,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 62,
+      "beat": 45,
+      "duration_beats": 1,
+      "velocity": 90
+    },
+    {
+      "note": 60,
+      "beat": 46,
+      "duration_beats": 2,
+      "velocity": 90
+    }
+  ]
+}

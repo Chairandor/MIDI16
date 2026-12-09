@@ -67,16 +67,23 @@ PRESETS = (
 )
 
 
+def velocity_gain(velocity, voice_count):
+    return (0.18 + 0.55 * (velocity / 127) ** 1.7) / voice_count ** 0.65
+
+
 class PadMixer:
     def __init__(self):
         import pygame
         self.mixer = pygame.mixer
         self.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=1, buffer=256, allowedchanges=0)
-        self.mixer.set_num_channels(49)
-        self.live_channels = tuple(self.mixer.Channel(i) for i in range(32))
-        self.loop_channels = tuple(self.mixer.Channel(i) for i in range(32, 48))
+        self.mixer.set_num_channels(57)
+        self.channels = {
+            'live': tuple(self.mixer.Channel(i) for i in range(32)),
+            'loop': tuple(self.mixer.Channel(i) for i in range(32, 48)),
+            'preview': tuple(self.mixer.Channel(i) for i in range(49, 57)),
+        }
         self.click_channel = self.mixer.Channel(48)
-        self.next_channel = {False: 0, True: 0}
+        self.next_channel = dict.fromkeys(self.channels, 0)
         samples = Path(__file__).with_name('pad_samples')
         voices = {voice for preset in PRESETS for pad in preset.pads for voice in pad.voices}
         self.sounds = {}
@@ -88,27 +95,41 @@ class PadMixer:
                 self.sounds[voice] = self.mixer.Sound(str(samples / f'{voice}.wav'))
         self.click = self.mixer.Sound(buffer=pcm_for_note(96, 0.04, 0.55))
 
-    def play(self, voices, velocity, loop=False):
-        channels = self.loop_channels if loop else self.live_channels
-        volume = (0.18 + 0.55 * (velocity / 127) ** 1.7) / len(voices) ** 0.65
+    def decode_sample(self, path):
+        import pygame
+
+        try:
+            return self.mixer.Sound(str(path))
+        except (OSError, pygame.error) as exc:
+            raise ValueError('读取音频失败，请检查文件格式和内容') from exc
+
+    def play(self, voices, velocity, bus='live'):
+        channels = self.channels[bus]
+        volume = velocity_gain(velocity, len(voices))
         for voice in voices:
-            start = self.next_channel[loop]
+            sound = self.sounds.get(voice)
+            if sound is None:
+                continue
+            start = self.next_channel[bus]
             index = next((i for i in range(len(channels))
                           if not channels[(start + i) % len(channels)].get_busy()), 0)
             index = (index + start) % len(channels)
             channel = channels[index]
-            channel.play(self.sounds[voice])
+            channel.play(sound)
             channel.set_volume(volume)
-            self.next_channel[loop] = (index + 1) % len(channels)
+            self.next_channel[bus] = (index + 1) % len(channels)
 
     def metronome(self):
         self.click_channel.play(self.click)
         self.click_channel.set_volume(0.38)
 
     def pause_loop(self):
-        for channel in self.loop_channels:
-            channel.stop()
+        self.stop_bus('loop')
         self.click_channel.stop()
+
+    def stop_bus(self, bus):
+        for channel in self.channels[bus]:
+            channel.stop()
 
     def close(self):
         self.mixer.quit()

@@ -7,6 +7,11 @@ __pycache__/
 .env.*
 !.env.example
 ai_config.json
+/host/api_config.txt
+/host/music_api_config.txt
+/host/music_api_config.txt.tmp
+/host/.score_cache/
+/host/user_presets/
 
 # Local Quartus / simulator state
 /.run/
