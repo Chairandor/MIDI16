@@ -6,7 +6,7 @@
 
 1. 在 Windows 安装 Python 3.12。在仓库根目录运行 `host\install_windows.bat` 安装上位机依赖，然后运行 `host\start_pad.bat` 打开 Pad Studio。
 2. 可以离线用鼠标或键盘 `1234 / QWER / ASDF / ZXCV` 试弹。
-3. 使用硬件时，用 Quartus II 13.1 Programmer 经 USB-Blaster 下载 [workstation.sof](fpga/par/pad_output/workstation.sof)。工程目标为 `EP4CE10F17C8`，对应项目是 [workstation.qpf](fpga/par/workstation.qpf)。
+3. 使用硬件时，用 Quartus II 13.1 Programmer 经 USB-Blaster 下载固件。工程目标为 `EP4CE10F17C8`。低延时版逐通道上报，已通过编译和仿真，待实板验收。 [低延时固件](fpga/par/pad_output/workstation_low_latency.sof) · [原版固件](fpga/par/pad_output/workstation.sof) · [Quartus 工程](fpga/par/workstation.qpf)
 4. 在桌面端选择板子的串口，点击「连接」。需要校准时先松开阵列，再点击「校准」。`KEY0–KEY3` 分别对应切预设、播放／暂停、录制、循环刚录完的一轮。
 
 ## 自定义演奏预设

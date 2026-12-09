@@ -40,6 +40,9 @@ wire [3:0]   display_channel;
 wire [7:0]   display_data;
 wire [127:0] frame_data;
 wire         frame_valid;
+wire         channel_valid;
+wire [3:0]   channel_index;
+wire [7:0]   channel_value;
 
 wire [19:0]  display_number;
 wire         display_en;
@@ -148,7 +151,10 @@ sensor_frame_buffer u_sensor_frame_buffer (
     .display_channel (display_channel),
     .display_data    (display_data),
     .frame_data      (frame_data),
-    .frame_valid     (frame_valid)
+    .frame_valid     (frame_valid),
+    .channel_valid   (channel_valid),
+    .channel_index   (channel_index),
+    .channel_value   (channel_value)
 );
 
 adc_display_formatter #(
@@ -193,7 +199,8 @@ music_keys u_music_keys (
  .key0_short(legacy_key0),.key1_short(legacy_key1),.cycle_mode(legacy_cycle)
 );
 music_engine u_music_engine (
- .clk(clk),.rst_n(rst_n),.frame_data(frame_data),.frame_valid(frame_valid),
+ .clk(clk),.rst_n(rst_n),.sample_valid(channel_valid),
+ .sample_channel(channel_index),.sample_value(channel_value),
  .key0_short(key0_short),.key1_short(key1_short),.cycle_mode(cycle_mode),
  .rx_done(uart_rx_done),.rx_data(uart_rx_data),.event_ready(event_ready),
  .event_valid(event_valid),.event_data(event_data),.mode(music_mode),

@@ -196,9 +196,8 @@ class Performance:
         self._play_draft(now, repeat=latest.repeat)
 
     def strike(self, pad, velocity):
+        now = time.perf_counter()
         with self.lock:
-            now = time.perf_counter()
-            self._advance(now)
             note = self.presets[self.preset].pads[pad]
             self.audio.play(note.voices, velocity)
             if self.capture:

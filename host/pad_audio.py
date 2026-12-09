@@ -1,4 +1,5 @@
 """Preloaded presets and a polyphonic mixer for the desktop pad."""
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -71,6 +72,20 @@ def velocity_gain(velocity, voice_count):
     return (0.18 + 0.55 * (velocity / 127) ** 1.7) / voice_count ** 0.65
 
 
+def _aligned_attack(pcm):
+    # The bundled drum WAVs have a few milliseconds of near-silence before the
+    # transient. Keep 1 ms before it to preserve the attack and a clean edge.
+    samples = array('h')
+    samples.frombytes(pcm)
+    threshold = max(1, max((abs(sample) for sample in samples), default=0) * .01)
+    onset = next((i for i, sample in enumerate(samples[:round(SAMPLE_RATE * .025)])
+                  if abs(sample) >= threshold), 0)
+    first = max(0, onset - round(SAMPLE_RATE * .001))
+    if first == 0:
+        return pcm
+    return pcm[first * samples.itemsize:]
+
+
 class PadMixer:
     def __init__(self):
         import pygame
@@ -92,7 +107,10 @@ class PadMixer:
                 pcm = pcm_for_note(int(voice.split('-')[1]), 0.48, 0.65)
                 self.sounds[voice] = self.mixer.Sound(buffer=pcm)
             else:
-                self.sounds[voice] = self.mixer.Sound(str(samples / f'{voice}.wav'))
+                sound = self.mixer.Sound(str(samples / f'{voice}.wav'))
+                pcm = sound.get_raw()
+                aligned = _aligned_attack(pcm)
+                self.sounds[voice] = sound if aligned is pcm else self.mixer.Sound(buffer=aligned)
         self.click = self.mixer.Sound(buffer=pcm_for_note(96, 0.04, 0.55))
 
     def decode_sample(self, path):

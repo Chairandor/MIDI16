@@ -17,7 +17,12 @@ module sensor_frame_buffer(
 
     // CH0位于frame_data[7:0]，CH15位于[127:120]。 | CH0 occupies frame_data[7:0], and CH15 occupies [127:120].
     output reg  [127:0] frame_data,
-    output reg          frame_valid
+    output reg          frame_valid,
+
+    // 同步后的单通道数据供打击检测使用。 | Synchronized channel sample for strike detection.
+    output wire         channel_valid,
+    output reg  [3:0]   channel_index,
+    output reg  [7:0]   channel_value
 );
 
 reg sample_valid_meta;
@@ -25,18 +30,15 @@ reg sample_valid_sync;
 reg sample_valid_sync_d;
 
 reg [3:0] mux_channel_meta;
-reg [3:0] mux_channel_sync;
 reg [7:0] sample_data_meta;
-reg [7:0] sample_data_sync;
 
 reg key0_filter_d;
 reg key1_filter_d;
 
-wire sample_event;
 wire display_next;
 wire display_previous;
 
-assign sample_event = sample_valid_sync && !sample_valid_sync_d;
+assign channel_valid = sample_valid_sync && !sample_valid_sync_d;
 assign display_next = key0_filter_d && !key0_filter;
 assign display_previous = key1_filter_d && !key1_filter;
 
@@ -47,9 +49,9 @@ always @(posedge clk or negedge rst_n) begin
         sample_valid_sync   <= 1'b0;
         sample_valid_sync_d <= 1'b0;
         mux_channel_meta    <= 4'd0;
-        mux_channel_sync    <= 4'd0;
+        channel_index       <= 4'd0;
         sample_data_meta    <= 8'd0;
-        sample_data_sync    <= 8'd0;
+        channel_value       <= 8'd0;
     end
     else begin
         sample_valid_meta   <= sample_valid;
@@ -57,9 +59,9 @@ always @(posedge clk or negedge rst_n) begin
         sample_valid_sync_d <= sample_valid_sync;
 
         mux_channel_meta <= mux_channel;
-        mux_channel_sync <= mux_channel_meta;
+        channel_index    <= mux_channel_meta;
         sample_data_meta <= sample_data;
-        sample_data_sync <= sample_data_meta;
+        channel_value    <= sample_data_meta;
     end
 end
 
@@ -72,10 +74,10 @@ always @(posedge clk or negedge rst_n) begin
     else begin
         frame_valid <= 1'b0;
 
-        if (sample_event) begin
-            frame_data[mux_channel_sync * 8 +: 8] <= sample_data_sync;
+        if (channel_valid) begin
+            frame_data[channel_index * 8 +: 8] <= channel_value;
 
-            if (mux_channel_sync == 4'd15)
+            if (channel_index == 4'd15)
                 frame_valid <= 1'b1;
         end
     end

@@ -1,5 +1,6 @@
 """Track recording, tempo transport, arrangement history and export regression cases."""
 import json
+from array import array
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from music_core import FrameParser, encode_packet
 from pad_arrange import (Batch, Clip, Draft, History, Project, Strike, Take, Track,
                          change_repeats, clip_hits, edit_strikes, import_track, project_hits,
                          replace_clip, trim_clip, update_clips)
+from pad_audio import _aligned_attack
 from pad_loop import Playback
 from pad_presets import ImportedSample, PresetBank
 from pad_project_io import export_wav, load_project, save_project
@@ -89,6 +91,15 @@ class ArrangementTests(unittest.TestCase):
         self.assertTrue(project.redo())
         self.assertEqual(project.value.tracks[0].clips[0].start, 7)
         self.assertFalse(draft.undo())
+
+
+class AudioTests(unittest.TestCase):
+    def test_align_attack_keeps_one_millisecond_of_preroll(self):
+        samples = array('h', [0] * 450 + [1000, -16000, 16000])
+        aligned = _aligned_attack(samples.tobytes())
+        self.assertEqual(aligned, samples[406:].tobytes())
+        immediate = samples[450:].tobytes()
+        self.assertIs(_aligned_attack(immediate), immediate)
 
 
 class PlaybackTests(unittest.TestCase):
@@ -254,6 +265,9 @@ class SessionTests(unittest.TestCase):
                 performance.control(2)
                 now.return_value = 12.05
                 performance.strike(2, 85)
+                audio.play.assert_called_once_with(('a-hihat-closed',), 85)
+                with performance.lock:
+                    performance._advance(now.return_value)
                 audio.play.assert_any_call(('a-snare',), 90, bus='loop')
                 audio.play.assert_any_call(('a-hihat-closed',), 85)
                 performance.control(2)
@@ -310,6 +324,8 @@ class SessionTests(unittest.TestCase):
 
                 now.return_value = 12.25
                 perf.strike(2, 87)
+                with perf.lock:
+                    perf._advance(now.return_value)
                 self.assertFalse(perf.snapshot().counting_in)
                 audio.play.assert_any_call(('a-snare',), 90, bus='loop')
                 self.assertEqual(audio.metronome.call_count, 4)

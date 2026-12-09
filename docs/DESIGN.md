@@ -2,13 +2,13 @@
 
 ## 与课程原工程的关系
 
-原始来源：上传的 `test_touch_student.7z` / `03_test3`。完整复用 `at8591_acq.v`、`i2c_dri.v`、`sensor_frame_buffer.v`、`key_debounce.v`、`adc_display_formatter.v`、`binary2bcd.v`、`seg_led.v`、`uart_core.v`、`uart_tx.v`、`uart_rx.v`。这些文件的原始版权和注释保留。
+原始来源：上传的 `test_touch_student.7z` / `03_test3`。复用 `at8591_acq.v`、`i2c_dri.v`、`sensor_frame_buffer.v`、`key_debounce.v`、`adc_display_formatter.v`、`binary2bcd.v`、`seg_led.v`、`uart_core.v`、`uart_tx.v`、`uart_rx.v`。这些文件的原始版权和注释保留。
 
 新增 `touch_music_top.v`、`music_keys.v`、`music_engine.v`、`music_packets.v`。旧 `touch_uart_top.v` / `uart_frame_controller.v` 仅作对照，不在新QSF文件清单内。新顶层保留所有原引脚，不加音频硬件。
 
 ## 数据与时钟
 
-原采集模块在约403kHz的dri_clk下运行。`sensor_frame_buffer` 将数据带入50MHz域。音乐模块仅使用50MHz系统时钟，收到frame_valid后锁存128位快照，再按物理垫顺序逐个处理；不会直接把异步sample_valid当成音乐事件。
+原采集模块在约403kHz的dri_clk下运行。`sensor_frame_buffer` 将数据带入50MHz域。音乐模块在50 MHz时钟域收到同步后的单通道数据就做触击判断。完整的128位帧继续服务原始数据监控。校准从CH0开始，等每一路收齐样本再启用触击。
 
 每次锁存后只需16个系统周期处理全部垫，远短于原采集周期。维持同一帧内的各通道逻辑一致性，但16通道物理采样仍有时间差，并非同时ADC。
 
@@ -17,7 +17,7 @@
 | 模块 | 输入 | 主要输出/状态 |
 | --- | --- | --- |
 | music_keys | 已消抖的低有效按键 | KEY0/1释放短按、长按组合一次性模式脉冲 |
-| music_engine | 完整ADC帧、按键、音乐命令、队列就绪 | 16音符、空载基线、敲击事件、模式、数码管值 |
+| music_engine | 同步后的单通道ADC数据、按键、音乐命令、队列就绪 | 16音符、空载基线、敲击事件、模式、数码管值 |
 | music_packets | 音乐事件、配置、原始帧、UART接收字节 | FIFO、完整帧打包、UART单字节握手 |
 | touch_music_top | 原开发板所有端口 | 实例化模块并选择监测/音乐数码管数据 |
 | music_core.py | 字节流、JSON乐谱 | 校验解析、音色合成、乐谱校验、练习统计 |
