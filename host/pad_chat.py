@@ -1,6 +1,7 @@
 """AI workspace for Pad Studio. Tk only receives results on its own thread."""
 import json
 import queue
+import re
 import threading
 import tkinter as tk
 import webbrowser
@@ -9,7 +10,10 @@ from tkinter import filedialog, ttk
 
 from ai_assistant import AssistantResult, SiliconFlowClient, execute_plan, make_context
 from api_settings import APIConfig, load_config, safe_error, save_config
-from music_core import DEFAULT_NOTES, note_name
+from music_core import note_name
+from pad_audio import MIDI_PITCHES
+from pad_drum_lesson import (drum_context, drum_windows, local_drum_plan,
+                             plan_from_ai, read_drum_song, requested_section)
 from pad_loop import MAX_BARS
 from pad_teaching import make_teaching
 from pad_theme import ACCENT, BG, MUTED, PANEL, RED, TEXT, TILE, UI_FONT
@@ -18,7 +22,7 @@ from score_model import imported_source, validate_score
 
 
 ROOT = Path(__file__).resolve().parent.parent
-MODES = ('自动判断', '原创编曲', '已有曲找谱', '演奏问答')
+MODES = ('自动判断', '鼓轨教学', '原创编曲', '已有曲找谱', '演奏问答')
 
 
 class PadChat(tk.Frame):
@@ -30,6 +34,7 @@ class PadChat(tk.Frame):
         self.candidates = []
         self.score = None
         self.source = {}
+        self.drum_song = self.drum_plan = None
         self.results = queue.Queue()
         self.worker = None
         self.generation = 0
@@ -75,7 +80,8 @@ class PadChat(tk.Frame):
         self.mode = tk.StringVar(value=MODES[0])
         ttk.Combobox(options, style='AI.TCombobox', textvariable=self.mode, values=MODES,
                      width=11, state='readonly').pack(side='left')
-        button(options, '原创示例', lambda: self._fill('写一段轻快的四小节旋律，80 BPM。')).pack(side='left', padx=(6, 0))
+        self.example_button = button(options, '原创示例', self.fill_example)
+        self.example_button.pack(side='left', padx=(6, 0))
         button(options, '清空对话', self.clear).pack(side='right')
 
         self.entry = tk.Text(chat, bg=TILE, fg=TEXT, insertbackground=TEXT, selectbackground='#385966',
@@ -143,6 +149,7 @@ class PadChat(tk.Frame):
         self.insert_button.configure(state='disabled')
         self.teaching_button = button(score_use, '教学示例', self.start_teaching)
         self.teaching_button.pack(side='right')
+        self.mode.trace_add('write', lambda *_: self._show_score())
 
     @staticmethod
     def _text(parent, height, state):
@@ -190,6 +197,12 @@ class PadChat(tk.Frame):
         self.entry.delete('1.0', 'end')
         self.entry.insert('1.0', text)
         self.entry.focus_set()
+
+    def fill_example(self):
+        if self.drum_song and self.mode.get() == '鼓轨教学':
+            self._fill('挑一段有辨识度的鼓点，拆成两轮，新手能跟上。')
+        else:
+            self._fill('写一段轻快的四小节旋律，80 BPM。')
 
     def _search_options(self):
         start, count = int(self.start_bar.get()), int(self.bar_count.get())
@@ -274,6 +287,10 @@ class PadChat(tk.Frame):
                 self._show_score()
             self._set_busy(False)
         if result.score:
+            if not result.provenance or result.provenance.get('kind') != '本地 MIDI':
+                self.drum_song = self.drum_plan = None
+                if self.mode.get() == '鼓轨教学':
+                    self.mode.set('自动判断')
             self.score, self.source = result.score, result.provenance or {}
             self.candidate_list.selection_clear(0, 'end')
             self._show_score()
@@ -285,6 +302,10 @@ class PadChat(tk.Frame):
         if len(text) > 1500:
             self._status('单次消息限 1500 字', failed=True)
             return 'break'
+        mode = self.mode.get()
+        if mode == '鼓轨教学' or (mode == '自动判断' and self.drum_song and
+                             re.search(r'鼓点|鼓轨|拆[成分].*轮|太密|重拍|简化', text)):
+            return self._send_drums(text)
         try:
             client = SiliconFlowClient(self.api_config)
             options = self._search_options()
@@ -294,11 +315,11 @@ class PadChat(tk.Frame):
             return 'break'
         score, source = self.score, dict(self.source)
         candidates, history, mode = list(self.candidates), list(self.history), self.mode.get()
-        context = make_context(DEFAULT_NOTES, score, candidates, source)
+        context = make_context(MIDI_PITCHES, score, candidates, source)
 
         def work():
             plan = client.ask(text, history, context, mode)
-            result = execute_plan(plan, self.library, DEFAULT_NOTES, score, candidates, options, source)
+            result = execute_plan(plan, self.library, MIDI_PITCHES, score, candidates, options, source)
             if client.last_warning:
                 result.reply += '\n' + client.last_warning
             return result
@@ -313,6 +334,55 @@ class PadChat(tk.Frame):
             self.entry.delete('1.0', 'end')
         return 'break'
 
+    def _send_drums(self, text):
+        song, previous = self.drum_song, self.drum_plan
+        if song is None:
+            self._status('请先导入带鼓轨的 MIDI', failed=True)
+            return 'break'
+        try:
+            options = self._search_options()
+        except ValueError as exc:
+            self._status(str(exc), failed=True)
+            return 'break'
+        explicit = requested_section(text)
+        revise = bool(previous and re.search(r'这[一轮段]|太密|重拍|再简单|简化|少一点|减少|保留', text))
+        near = explicit or (previous.window.first_bar if revise else options['start_bar'])
+        bars = previous.window.bars if revise and not explicit else min(8, options['bars'])
+        windows = drum_windows(song, bars, near, previous.window.section if revise and not explicit else None)
+        if explicit or revise:
+            windows = tuple(window for window in windows
+                            if window.first_bar <= near < window.first_bar + window.bars)
+            if not windows:
+                self._status('这段没有可用的鼓点', failed=True)
+                return 'break'
+        config = self.api_config
+        try:
+            config.validate()
+            use_ai = True
+        except ValueError:
+            use_ai = False
+
+        def work():
+            if not use_ai:
+                simplified = revise or bool(re.search(r'新手|简单|重拍|简化', text))
+                result = local_drum_plan(song, windows, near, previous if revise else None, simplified)
+                return result, '已按实际鼓轨在本地拆轮。'
+            context = drum_context(song, windows, previous, explicit)
+            response = SiliconFlowClient(config).ask_drums(text, context)
+            return plan_from_ai(song, windows, response), response['reply']
+
+        def done(result):
+            self.drum_plan, reply = result
+            self.mode.set('鼓轨教学')
+            self.candidate_list.selection_clear(0, 'end')
+            self._message('assistant', reply)
+            self._show_score()
+
+        if self._submit(work, done):
+            self._message('user', text)
+            self.entry.delete('1.0', 'end')
+        return 'break'
+
     def search(self):
         query = self.entry.get('1.0', 'end').strip()
         if not query or len(query) > 160:
@@ -320,7 +390,7 @@ class PadChat(tk.Frame):
             return
         online = self.online.get()
         plan = {'action': 'search', 'reply': '', 'query': query}
-        if self._submit(lambda: execute_plan(plan, self.library, DEFAULT_NOTES, None,
+        if self._submit(lambda: execute_plan(plan, self.library, MIDI_PITCHES, None,
                                             options={'online': online}), self._accept):
             self._message('user', '找谱 · ' + query)
             self.entry.delete('1.0', 'end')
@@ -343,8 +413,22 @@ class PadChat(tk.Frame):
             self._show_score()
         self.source_button.configure(state='normal' if self._source_url().startswith('https://') else 'disabled')
 
+    def _active_drum_plan(self):
+        return self.drum_plan if self.mode.get() == '鼓轨教学' or not self.score else None
+
     def _show_score(self):
-        if self.score:
+        drum = self._active_drum_plan()
+        self.example_button.configure(text='鼓轨示例' if drum else '原创示例')
+        if drum:
+            first = drum.window.first_bar
+            last = first + drum.window.bars - 1
+            parts = [drum.teaching.title, f'原 MIDI 第 {first}–{last} 小节  ·  {drum.bpm} BPM',
+                     drum.method, '']
+            for i, step in enumerate(drum.teaching.steps, 1):
+                unit = '击' if i <= len(drum.rounds) else '音'
+                parts.append(f'第 {i} 轮  {step.description}  ·  {len(step.cues)} {unit}')
+            self._score_text('\n'.join(parts))
+        elif self.score:
             score = self.score
             parts = [score['title'], f"{score['bars']} 小节  ·  {score['bpm']} BPM  ·  {len(score['events'])} 个音符"]
             parts.extend(self.source[key] for key in ('kind', 'license', 'attribution', 'adaptation') if self.source.get(key))
@@ -352,9 +436,9 @@ class PadChat(tk.Frame):
             self._score_text('\n'.join(parts) + '\n\n' + sequence)
         else:
             self._score_text('生成、载入或导入乐谱后，可在这里试听。')
-        self.teaching_button.configure(text='应用到演奏台' if self.score else '教学示例')
-        for button in (self.preview_button, self.insert_button):
-            button.configure(state='normal' if self.score else 'disabled')
+        self.teaching_button.configure(text='应用到演奏台' if drum or self.score else '教学示例')
+        self.preview_button.configure(state='normal' if drum or self.score else 'disabled')
+        self.insert_button.configure(state='normal' if self.score and not drum else 'disabled')
         self.source_button.configure(state='normal' if self._source_url().startswith('https://') else 'disabled')
 
     def load_candidate(self, _event=None):
@@ -369,7 +453,7 @@ class PadChat(tk.Frame):
             return
 
         def work():
-            score, source = self.library.load(candidate, DEFAULT_NOTES, options['start_bar'], options['bars'])
+            score, source = self.library.load(candidate, MIDI_PITCHES, options['start_bar'], options['bars'])
             return AssistantResult('已载入曲谱，可以先试听。', score, source)
 
         self._submit(work, self._accept)
@@ -395,17 +479,45 @@ class PadChat(tk.Frame):
                 raise ValueError('曲谱文件不能超过 4 MB')
             if path.suffix.lower() == '.json':
                 data = json.loads(path.read_text(encoding='utf-8-sig'))
-                score, source = validate_score(data, DEFAULT_NOTES), imported_source(data)
-            else:
-                score, changes = midi_to_score(path.read_bytes(), DEFAULT_NOTES, path.stem,
-                                               options['start_bar'], options['bars'])
-                source = {'kind': '本地 MIDI', 'adaptation': changes}
-            return AssistantResult('已导入曲谱，可以先试听。', score, source)
+                score, source = validate_score(data, MIDI_PITCHES), imported_source(data)
+                return score, source, None, None
+            data = path.read_bytes()
+            song = read_drum_song(data, path.stem)
+            drum = None
+            if song:
+                windows = drum_windows(song, min(8, options['bars']), options['start_bar'])
+                drum = local_drum_plan(song, windows, options['start_bar'])
+            source = {'kind': '本地 MIDI'}
+            try:
+                score, source['adaptation'] = midi_to_score(
+                    data, MIDI_PITCHES, path.stem, options['start_bar'], options['bars'])
+            except ValueError:
+                if not drum:
+                    raise
+                score = None
+            return score, source, song, drum
 
-        self._submit(work, self._accept)
+        def done(result):
+            self.score, self.source, self.drum_song, self.drum_plan = result
+            if self.drum_plan:
+                self.mode.set('鼓轨教学')
+                self._message('assistant', '已载入 MIDI 鼓轨。可直接试听，或告诉我想练哪段、怎么拆。')
+            else:
+                if self.mode.get() == '鼓轨教学':
+                    self.mode.set('自动判断')
+                self._message('assistant', '已导入曲谱，可以先试听。')
+            self.candidate_list.selection_clear(0, 'end')
+            self._show_score()
+
+        self._submit(work, done)
 
     def preview(self):
-        if self.score:
+        drum = self._active_drum_plan()
+        if drum:
+            self.desktop.performance.play_drum_preview(drum)
+            layers = '鼓点和旋律' if drum.melody else '全部鼓轮'
+            self._status(f'试听 {layers} · {drum.bpm} BPM')
+        elif self.score:
             self.desktop.performance.play_preview(self.score)
             self._status(f"试听 · {self.score['bpm']} BPM")
 
@@ -415,15 +527,19 @@ class PadChat(tk.Frame):
 
     def start_teaching(self):
         try:
+            drum = self._active_drum_plan()
+            if drum:
+                self.desktop.start_teaching(drum.teaching, bpm=drum.bpm)
+                return
             score = self.score
             if score is None:
-                score, _ = self.library.load(self.library.local()[0], DEFAULT_NOTES)
+                score, _ = self.library.load(self.library.local()[0], MIDI_PITCHES)
             self.desktop.start_teaching(make_teaching(score))
         except (OSError, ValueError) as exc:
             self._status(str(exc), failed=True)
 
     def add_score(self):
-        if not self.score:
+        if not self.score or self._active_drum_plan():
             return
         try:
             self.desktop.performance.append_score(self.score)

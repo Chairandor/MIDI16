@@ -144,15 +144,38 @@ class ScoreLibrary:
                        'license': info['Copyright'], 'attribution': info.get('Maintainer', ''),
                        'adaptation': changes}
 
-def midi_to_score(data, notes, title='导入MIDI', start_bar=1, bars=4, track=-1):
-    try: import mido
-    except ImportError: raise ValueError('缺少 mido，请重新运行 host/install_windows.bat') from None
-    if len(data) > 4*1024*1024: raise ValueError('MIDI 不能超过4MB')
-    if type(start_bar) is not int or start_bar < 1 or type(bars) is not int or not 1 <= bars <= 16:
-        raise ValueError('起始小节至少为1，节选长度为1~16小节')
+def read_midi(data):
+    try:
+        import mido
+    except ImportError:
+        raise ValueError('缺少 mido，请重新运行 host/install_windows.bat') from None
+    if len(data) > 4*1024*1024:
+        raise ValueError('MIDI 不能超过4MB')
     midi = mido.MidiFile(file=io.BytesIO(data))
     if midi.type == 2 or midi.ticks_per_beat <= 0 or len(midi.tracks) > 128:
         raise ValueError('暂不支持异步或SMPTE时间制MIDI')
+    return midi
+
+
+def midi_bpm_at(tempos, tick):
+    tempo = 500000
+    for event_tick, value in sorted(tempos, key=lambda event: event[0]):
+        if event_tick > tick:
+            break
+        if value > 0:
+            tempo = value
+    return round(60000000 / tempo)
+
+
+def lead_priority(name, pitches):
+    preferred = any(word in name.lower() for word in ('melody', 'soprano', 'right', 'voice 1', 'lead vocal'))
+    return preferred, sum(pitches) / len(pitches), len(pitches)
+
+
+def midi_to_score(data, notes, title='导入MIDI', start_bar=1, bars=4, track=-1):
+    if type(start_bar) is not int or start_bar < 1 or type(bars) is not int or not 1 <= bars <= 16:
+        raise ValueError('起始小节至少为1，节选长度为1~16小节')
+    midi = read_midi(data)
     parts = defaultdict(list); names = {}; meters = set(); tempos = []; message_count = 0
     for ti, messages in enumerate(midi.tracks):
         tick = 0; active = defaultdict(deque)
@@ -177,11 +200,9 @@ def midi_to_score(data, notes, title='导入MIDI', start_bar=1, bars=4, track=-1
                 for k, v in parts.items() if track == -1 or k[0] == track}
     eligible = {k: v for k, v in eligible.items() if v}
     if not eligible: raise ValueError('所选小节或音轨没有旋律音符，请调整起始小节/音轨')
-    def rank(k):
-        name = names.get(k[0], '').lower(); events = eligible[k]
-        preferred = any(w in name for w in ['melody', 'soprano', 'right', 'voice 1'])
-        return (preferred, sum(e[2] for e in events)/len(events), len(events))
-    chosen = max(eligible, key=rank); events = eligible[chosen]
+    chosen = max(eligible, key=lambda key: lead_priority(names.get(key[0], ''),
+                                                         [event[2] for event in eligible[key]]))
+    events = eligible[chosen]
     # Skyline reduction: lower accompaniment must not interrupt a sustained higher note.
     timeline = defaultdict(list); quantized = {}
     for ident,(onset, end, note, velocity) in enumerate(events):
@@ -211,12 +232,13 @@ def midi_to_score(data, notes, title='导入MIDI', start_bar=1, bars=4, track=-1
     shift = min(shifts, key=lambda s: (abs(s), s))
     for e in clean: e['note'] += shift
     end = clean[-1]['beat']+clean[-1]['duration_beats']; actual_bars = max(1, math.ceil(end/4))
-    tempo = min(tempos, default=(0, 750000), key=lambda t: t[0])[1]
-    raw_bpm = round(60000000/tempo); bpm = min(160, max(40, raw_bpm))
+    first_note = max(begin * unit, min(event[0] for event in events))
+    raw_bpm = midi_bpm_at(tempos, first_note)
+    bpm = min(160, max(40, raw_bpm))
     score = {'title': title[:55]+' · 教学节选', 'bpm': bpm, 'bars': actual_bars,
              'beats_per_bar': 4, 'events': clean, 'ending_rest_beats': actual_bars*4-end}
     changes = f'原谱第{start_bar}小节起，节选{actual_bars}个4拍小节；音轨{chosen[0]} / 通道{chosen[1]+1}（{names.get(chosen[0], "自动选择")}）；整体移调{shift:+d}半音；多声部取最高持续音，时值量化到1/4拍；恒速{bpm}BPM'
     if (2, 4) in meters: changes += '；原2/4按4拍合并分组'
-    if len(tempos) > 1: changes += '；变速已简化为首个速度'
+    if len({tempo for _, tempo in tempos}) > 1: changes += '；变速已简化为节选首音处的速度'
     if bpm != raw_bpm: changes += f'（原速度{raw_bpm}BPM）'
     return validate_score(score, notes), changes

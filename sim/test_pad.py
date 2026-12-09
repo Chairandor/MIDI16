@@ -20,7 +20,7 @@ from pad_loop import Playback
 from pad_presets import ImportedSample, PresetBank
 from pad_project_io import export_wav, load_project, save_project
 from pad_session import Performance
-from pad_teaching import PAD_COLORS, make_teaching
+from pad_teaching import PAD_COLORS, Cue, active_cues, make_teaching
 
 
 def hit(beat, batch=1, label='底鼓', voice='a-kick', velocity=90):
@@ -319,7 +319,9 @@ class SessionTests(unittest.TestCase):
                     self.assertTrue(perf.snapshot().counting_in)
                     with perf.lock:
                         perf._advance(now.return_value)
-                self.assertEqual(audio.metronome.call_count, 4)
+                self.assertEqual(audio.metronome.call_args_list, [
+                    mock.call(accent=True), mock.call(accent=False),
+                    mock.call(accent=False), mock.call(accent=False)])
                 audio.play.assert_not_called()
 
                 now.return_value = 12.25
@@ -356,6 +358,16 @@ class SessionTests(unittest.TestCase):
 
 
 class TeachingTests(unittest.TestCase):
+    def test_pad_pulse_indicates_due_hits_without_lighting_future_beats(self):
+        kick, hat = Cue(4.0, 0), Cue(4.0, 2)
+        later = Cue(4.25, 1)
+        cues = (kick, hat, later)
+        self.assertFalse(active_cues(cues, 3.6, 62, True))
+        self.assertFalse(active_cues(cues, 4.0, 62, False))
+        self.assertEqual(active_cues(cues, 4.04, 62, True), {kick, hat})
+        self.assertFalse(active_cues(cues, 4.16, 62, True))
+        self.assertEqual(active_cues(cues, 4.26, 62, True), {later})
+
     def test_guide_has_stable_pad_colors_and_simultaneous_cues(self):
         guide = make_teaching({'title': '示例', 'bpm': 90, 'bars': 2, 'beats_per_bar': 4,
                               'events': [{'note': 60, 'beat': 0, 'duration_beats': 8}]})

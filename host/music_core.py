@@ -82,13 +82,13 @@ def validate_score(score, available_notes):
 def load_score(path,notes=DEFAULT_NOTES):
     return validate_score(json.loads(Path(path).read_text(encoding='utf-8')),notes)
 
-def pcm_for_note(note,seconds=0.45,volume=0.7):
+def pcm_for_note(note,seconds=0.45,volume=0.7,decay=9):
     frequency=440*2**((note-69)/12)
     samples=array.array('h')
     for i in range(int(seconds*SAMPLE_RATE)):
         t=i/SAMPLE_RATE
         attack=min(1,t/0.004)
-        envelope=attack*math.exp(-9*t)*min(1,(seconds-t)/0.015)
+        envelope=attack*math.exp(-decay*t)*min(1,(seconds-t)/0.015)
         signal=(math.sin(2*math.pi*frequency*t)+0.30*math.sin(2*math.pi*frequency*2*t)
                 +0.10*math.sin(2*math.pi*frequency*3*t))
         samples.append(int(max(-32767,min(32767,signal*envelope*volume*18000))))

@@ -46,6 +46,7 @@ class Strike:
     voices: tuple[str, ...]
     velocity: int
     batch: int
+    duration: float | None = None
 
 
 @dataclass(frozen=True)

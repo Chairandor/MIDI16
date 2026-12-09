@@ -1,7 +1,10 @@
 """Preloaded presets and a polyphonic mixer for the desktop pad."""
 from array import array
 from dataclasses import dataclass
+import os
+import sys
 from pathlib import Path
+from time import perf_counter
 
 from music_core import DEFAULT_NOTES, SAMPLE_RATE, note_name, pcm_for_note
 
@@ -51,6 +54,19 @@ def note_voice(note):
     return f'note-{note}'
 
 
+MIDI_PITCHES = tuple(range(128))
+NOTE_PITCHES = {note_voice(pitch): pitch for pitch in MIDI_PITCHES}
+SUSTAIN_PITCHES = {f'{voice}-sustain': pitch for voice, pitch in NOTE_PITCHES.items()}
+SUSTAIN_SECONDS = 3.0
+PEDAL_RELEASE_SECONDS = .075
+PEDAL_VOICE = 'sustain-pedal'
+PEDAL = Pad('钢琴延音踏板', (PEDAL_VOICE,))
+
+
+def sustained_voices(voices):
+    return tuple(f'{voice}-sustain' if voice in NOTE_PITCHES else voice for voice in voices)
+
+
 PRESETS = (
     drums('Acoustic', '原声鼓组', '#5fe0bc',
           ('底鼓', '军鼓', '闭镲', '开镲', '轻底鼓', '轻军鼓', '低通鼓', '高通鼓',
@@ -87,43 +103,90 @@ def _aligned_attack(pcm):
 
 
 class PadMixer:
-    def __init__(self):
+    def __init__(self, device_name=None, *, low_latency=True):
         import pygame
+        self.raw_output = None
         self.mixer = pygame.mixer
-        self.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=1, buffer=256, allowedchanges=0)
-        self.mixer.set_num_channels(57)
+        self.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=1, buffer=256,
+                        devicename=device_name, allowedchanges=0)
+        self.mixer.set_num_channels(65)
         self.channels = {
             'live': tuple(self.mixer.Channel(i) for i in range(32)),
             'loop': tuple(self.mixer.Channel(i) for i in range(32, 48)),
-            'preview': tuple(self.mixer.Channel(i) for i in range(49, 57)),
+            'preview': tuple(self.mixer.Channel(i) for i in range(49, 65)),
         }
         self.click_channel = self.mixer.Channel(48)
         self.next_channel = dict.fromkeys(self.channels, 0)
+        self.pedal_channels = set()
+        self.release_deadlines = {}
         samples = Path(__file__).with_name('pad_samples')
         voices = {voice for preset in PRESETS for pad in preset.pads for voice in pad.voices}
         self.sounds = {}
-        for voice in sorted(voices):
-            if voice.startswith('note-'):
-                pcm = pcm_for_note(int(voice.split('-')[1]), 0.48, 0.65)
-                self.sounds[voice] = self.mixer.Sound(buffer=pcm)
+        self.prepare_note_voices(int(voice.split('-')[1]) for voice in voices if voice.startswith('note-'))
+        for voice in sorted(voices - self.sounds.keys()):
+            sound = self.mixer.Sound(str(samples / f'{voice}.wav'))
+            pcm = sound.get_raw()
+            aligned = _aligned_attack(pcm)
+            self.sounds[voice] = sound if aligned is pcm else self.mixer.Sound(buffer=aligned)
+        self.click = self.mixer.Sound(buffer=pcm_for_note(81, .032, .55, decay=65))
+        self.accent_click = self.mixer.Sound(buffer=pcm_for_note(88, .039, .62, decay=55))
+
+        if (low_latency and sys.platform == 'win32' and 'SDL_AUDIODRIVER' not in os.environ
+                and os.getenv('MIDI16_AUDIO_BACKEND') != 'sdl'):
+            from pad_wasapi import RawOutput
+
+            try:
+                output = RawOutput(device_name)
+            except OSError:
+                return
+            for sound in (*self.sounds.values(), self.click, self.accent_click):
+                output.prepare(sound)
+            self.raw_output = output
+
+    @property
+    def raw_active(self):
+        return self.raw_output is not None and self.raw_output.available
+
+    def prepare_note_voices(self, pitches):
+        self.prepare_voices(note_voice(pitch) for pitch in pitches)
+
+    def prepare_voices(self, voices):
+        for voice in sorted(set(voices) - self.sounds.keys()):
+            if voice in NOTE_PITCHES:
+                pcm = pcm_for_note(NOTE_PITCHES[voice], .48, .65)
+            elif voice in SUSTAIN_PITCHES:
+                pcm = pcm_for_note(SUSTAIN_PITCHES[voice], SUSTAIN_SECONDS, .65, decay=1.7)
             else:
-                sound = self.mixer.Sound(str(samples / f'{voice}.wav'))
-                pcm = sound.get_raw()
-                aligned = _aligned_attack(pcm)
-                self.sounds[voice] = sound if aligned is pcm else self.mixer.Sound(buffer=aligned)
-        self.click = self.mixer.Sound(buffer=pcm_for_note(96, 0.04, 0.55))
+                continue
+            self.sounds[voice] = self.sound_from_pcm(pcm)
+
+    def _prepare_sound(self, sound):
+        if self.raw_active:
+            self.raw_output.prepare(sound)
+        return sound
+
+    def sound_from_pcm(self, pcm):
+        return self._prepare_sound(self.mixer.Sound(buffer=pcm))
 
     def decode_sample(self, path):
         import pygame
 
         try:
-            return self.mixer.Sound(str(path))
+            return self._prepare_sound(self.mixer.Sound(str(path)))
         except (OSError, pygame.error) as exc:
             raise ValueError('读取音频失败，请检查文件格式和内容') from exc
 
-    def play(self, voices, velocity, bus='live'):
-        channels = self.channels[bus]
+    def play(self, voices, velocity, bus='live', duration=None):
+        if not voices:
+            return
         volume = velocity_gain(velocity, len(voices))
+        if self.raw_active:
+            sounds = tuple((self.sounds[voice], voice in SUSTAIN_PITCHES)
+                           for voice in voices if voice in self.sounds)
+            if sounds:
+                self.raw_output.play(sounds, volume, bus, duration)
+            return
+        channels = self.channels[bus]
         for voice in voices:
             sound = self.sounds.get(voice)
             if sound is None:
@@ -133,21 +196,57 @@ class PadMixer:
                           if not channels[(start + i) % len(channels)].get_busy()), 0)
             index = (index + start) % len(channels)
             channel = channels[index]
+            marker = (bus, index)
+            self.release_deadlines.pop(marker, None)
+            if bus == 'live':
+                self.pedal_channels.discard(index)
+                if voice in SUSTAIN_PITCHES:
+                    self.pedal_channels.add(index)
             channel.play(sound)
             channel.set_volume(volume)
+            if duration is not None and voice in SUSTAIN_PITCHES:
+                self.release_deadlines[marker] = perf_counter() + duration
             self.next_channel[bus] = (index + 1) % len(channels)
 
-    def metronome(self):
-        self.click_channel.play(self.click)
-        self.click_channel.set_volume(0.38)
+    def advance_releases(self, now):
+        due = tuple(marker for marker, deadline in self.release_deadlines.items() if deadline <= now)
+        for bus, index in due:
+            self.channels[bus][index].fadeout(round(PEDAL_RELEASE_SECONDS * 1000))
+            del self.release_deadlines[bus, index]
+
+    def release_pedal(self):
+        if self.raw_active:
+            self.raw_output.pedal_up()
+        for index in self.pedal_channels:
+            self.channels['live'][index].fadeout(round(PEDAL_RELEASE_SECONDS * 1000))
+        self.pedal_channels.clear()
+
+    def metronome(self, accent=False):
+        sound = self.accent_click if accent else self.click
+        gain = .45 if accent else .34
+        if self.raw_active:
+            self.raw_output.play(((sound, False),), gain, 'click')
+        else:
+            self.click_channel.play(sound)
+            self.click_channel.set_volume(gain)
 
     def pause_loop(self):
         self.stop_bus('loop')
+        if self.raw_active:
+            self.raw_output.stop('click')
         self.click_channel.stop()
 
     def stop_bus(self, bus):
+        if self.raw_active:
+            self.raw_output.stop(bus)
         for channel in self.channels[bus]:
             channel.stop()
+        for marker in tuple(key for key in self.release_deadlines if key[0] == bus):
+            del self.release_deadlines[marker]
+        if bus == 'live':
+            self.pedal_channels.clear()
 
     def close(self):
+        if self.raw_output is not None:
+            self.raw_output.close()
         self.mixer.quit()

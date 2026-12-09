@@ -12,7 +12,7 @@ from pathlib import Path
 
 from music_core import SAMPLE_RATE
 from pad_arrange import Batch, Clip, LoopPart, Project, Strike, Track, project_hits, project_voices
-from pad_audio import velocity_gain
+from pad_audio import PEDAL_RELEASE_SECONDS, SUSTAIN_PITCHES, SUSTAIN_SECONDS, velocity_gain
 from pad_loop import BEATS_PER_BAR
 from pad_presets import BUILTIN_VOICES, SAMPLE_ID
 
@@ -75,7 +75,11 @@ def _read_manifest(data):
             voices = tuple(string(voice) for voice in hit['voices'])
             if any(voice not in BUILTIN_VOICES and not SAMPLE_ID.fullmatch(voice) for voice in voices):
                 raise ValueError('工程中含未知音色')
-            hits.append(Strike(beat, label, voices, velocity, batch))
+            duration = hit.get('duration')
+            if duration is not None and (type(duration) not in (int, float) or not math.isfinite(duration)
+                                         or not 0 < duration <= SUSTAIN_SECONDS):
+                raise ValueError('工程中的延音时间无效')
+            hits.append(Strike(beat, label, voices, velocity, batch, duration))
         return tuple(sorted(hits, key=lambda hit: hit.beat))
 
     if not isinstance(data, dict) or data.get('version') not in (1, 2):
@@ -163,10 +167,21 @@ def export_wav(path, project, sounds):
         sources[voice] = pcm
 
     frames_per_beat = SAMPLE_RATE * 60 / project.bpm
-    events = [(round(hit.beat * frames_per_beat), velocity_gain(hit.velocity, len(hit.voices)), sources[voice])
-              for hit in hits for voice in hit.voices]
+    events = []
+    release = round(PEDAL_RELEASE_SECONDS * SAMPLE_RATE)
+    for hit in hits:
+        start = round(hit.beat * frames_per_beat)
+        gain = velocity_gain(hit.velocity, len(hit.voices))
+        for voice in hit.voices:
+            length, fade = len(sources[voice]), 0
+            if hit.duration is not None and voice in SUSTAIN_PITCHES:
+                cutoff = round(hit.duration * SAMPLE_RATE)
+                if cutoff < length:
+                    length = min(length, cutoff + release)
+                    fade = length - cutoff
+            events.append((start, gain, sources[voice], length, fade))
     end = max(round(project.end_bar * BEATS_PER_BAR * frames_per_beat),
-              max(start + len(pcm) for start, _, pcm in events))
+              max(start + length for start, _, _, length, _ in events))
 
     def write(temp):
         block_size = 4096
@@ -180,14 +195,18 @@ def export_wav(path, project, sounds):
                     active.append(events[cursor])
                     cursor += 1
                 block = [0.0] * (limit - first)
-                for start, gain, pcm in active:
+                for start, gain, pcm, length, fade in active:
                     src_start = max(first - start, 0)
-                    src_end = min(limit - start, len(pcm))
+                    src_end = min(limit - start, length)
                     dest = start + src_start - first
-                    for i in range(src_start, src_end):
+                    full_end = min(src_end, length - fade)
+                    for i in range(src_start, full_end):
                         block[dest] += pcm[i] * gain
                         dest += 1
-                active = [event for event in active if event[0] + len(event[2]) > limit]
+                    for i in range(max(src_start, full_end), src_end):
+                        block[dest] += pcm[i] * gain * (length - i) / fade
+                        dest += 1
+                active = [event for event in active if event[0] + event[3] > limit]
                 frames = array.array('h', (round(max(-32768, min(32767, sample))) for sample in block))
                 if sys.byteorder != 'little':
                     frames.byteswap()

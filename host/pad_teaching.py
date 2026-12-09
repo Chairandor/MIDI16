@@ -1,8 +1,8 @@
 """Convert a verified score to step-by-step reference cues for the studio."""
 from dataclasses import dataclass
 
-from music_core import DEFAULT_NOTES
-from pad_audio import CHORDS
+from music_core import DEFAULT_NOTES, note_name
+from pad_audio import CHORDS, MIDI_PITCHES, PRESETS, Pad, Preset, note_voice
 from pad_loop import BEATS_PER_BAR
 from score_model import validate_score
 
@@ -29,6 +29,7 @@ PAD_GLOWS = tuple(_tint(color) for color in PAD_COLORS)
 class Cue:
     beat: float
     pad: int
+    velocity: int = 90
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class Step:
     bars: int
     preset: int
     cues: tuple[Cue, ...]
+    layout: Preset | None = None
 
 
 @dataclass(frozen=True)
@@ -46,8 +48,42 @@ class Teaching:
     steps: tuple[Step, ...]
 
 
+def active_cues(cues, beat, bpm, playing):
+    if not playing:
+        return frozenset()
+    pulse = .12 * bpm / 60
+    return frozenset(cue for cue in cues if 0 <= beat - cue.beat <= pulse)
+
+
+def melody_steps(events, section, bars):
+    pitches = sorted({pitch for _, pitch, _ in events})
+    steps = []
+    for first in range(0, len(pitches), 16):
+        notes = pitches[first:first + 16]
+        required = set(notes)
+        layout = None
+        if not required.issubset(DEFAULT_NOTES):
+            # Preserve positions for C-major notes already used by this round.
+            grid = list(DEFAULT_NOTES)
+            vacancies = iter(i for i, note in enumerate(grid) if note not in required)
+            for note in notes:
+                if note not in grid:
+                    grid[next(vacancies)] = note
+            guides = tuple(Pad(note_name(note), (note_voice(note),)) for note in grid)
+            layout = Preset(f'教学旋律 · 第{section + 1}段 第{first // 16 + 1}组',
+                            '原 MIDI 音高', PRESETS[2].color, guides)
+        else:
+            grid = DEFAULT_NOTES
+        cues = tuple(Cue(beat, grid.index(note), velocity) for beat, note, velocity in events if note in required)
+        description = '旋律 · 跟着彩色拍位录旋律。'
+        if len(pitches) > 16:
+            description = f'旋律 · 第 {first // 16 + 1} 组音高'
+        steps.append(Step(description, section, bars, 2, cues, layout))
+    return tuple(steps)
+
+
 def make_teaching(raw_score):
-    score = validate_score(raw_score, DEFAULT_NOTES)
+    score = validate_score(raw_score, MIDI_PITCHES)
     events = score['events']
     bars = next(size for size in (4, 3, 2, 1) if score['bars'] % size == 0)
     steps = []
@@ -55,7 +91,7 @@ def make_teaching(raw_score):
     for section in range(score['bars'] // bars):
         first = section * bars * BEATS_PER_BAR
         end = first + bars * BEATS_PER_BAR
-        lead = tuple(Cue(event['beat'], DEFAULT_NOTES.index(event['note']))
+        lead = tuple((event['beat'], event['note'], event['velocity'])
                      for event in events if first <= event['beat'] < end)
         drum, hat, chords = [], [], []
         for beat in range(first, end, BEATS_PER_BAR):
@@ -72,6 +108,5 @@ def make_teaching(raw_score):
             Step('鼓组 · 加踩镲，第 4 拍同时敲拍手。', section, bars, 0, tuple(hat)),
             Step('和弦 · 每小节敲两次和弦。', section, bars, 3, tuple(chords)),
         ))
-        if lead:
-            steps.append(Step('旋律 · 跟着彩色拍位录旋律。', section, bars, 2, lead))
+        steps.extend(melody_steps(lead, section, bars))
     return Teaching(score['title'], tuple(steps))

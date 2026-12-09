@@ -9,13 +9,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from music_core import SAMPLE_RATE
-from pad_audio import PRESETS, Pad, Preset
+from pad_audio import NOTE_PITCHES, PEDAL_VOICE, PRESETS, SUSTAIN_PITCHES, Pad, Preset
 from pad_loop import MAX_BARS
 
 
 USER_ROOT = Path(__file__).with_name('user_presets')
 USER_COLOR = '#a7d98b'
-BUILTIN_VOICES = frozenset(voice for preset in PRESETS for pad in preset.pads for voice in pad.voices)
+BUILTIN_VOICES = (frozenset(voice for preset in PRESETS for pad in preset.pads for voice in pad.voices)
+                  | NOTE_PITCHES.keys() | SUSTAIN_PITCHES.keys())
+PRESET_VOICES = (BUILTIN_VOICES.difference(SUSTAIN_PITCHES) | {PEDAL_VOICE})
+
 SAMPLE_ID = re.compile(r'user-[a-f0-9]{64}')
 
 
@@ -73,7 +76,7 @@ class PresetBank:
         if any(not SAMPLE_ID.fullmatch(voice) or not isinstance(label, str) or not label.strip()
                for voice, label in samples.items()):
             raise ValueError('无效的采样条目')
-        voices = BUILTIN_VOICES | samples.keys()
+        voices = PRESET_VOICES | samples.keys()
         presets = []
         names = {preset.name.casefold() for preset in PRESETS}
         for row in rows:
@@ -94,6 +97,8 @@ class PresetBank:
                     raise ValueError('Pad 必须有名称和音色')
                 if any(not isinstance(sound, str) or sound not in voices for sound in sounds):
                     raise ValueError('Pad 引用了未知音色')
+                if PEDAL_VOICE in sounds and sounds != [PEDAL_VOICE]:
+                    raise ValueError('延音踏板须单独分配一个 Pad')
                 decoded.append(Pad(label, tuple(sounds)))
             presets.append(Preset(name, '自定义', USER_COLOR, tuple(decoded)))
         return tuple(presets), dict(samples)

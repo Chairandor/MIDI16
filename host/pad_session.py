@@ -7,7 +7,8 @@ import time
 
 from music_core import note_name
 from pad_arrange import Draft, History, Project, Strike, Take, draft_hits, import_track, project_hits, project_voices
-from pad_audio import PRESETS, Preset, note_voice
+from pad_audio import (PEDAL_VOICE, PRESETS, SUSTAIN_PITCHES, SUSTAIN_SECONDS,
+                       Preset, note_voice, sustained_voices)
 from pad_loop import BEATS_PER_BAR, MAX_BARS, Playback
 from pad_presets import PresetBank, USER_COLOR
 
@@ -29,6 +30,7 @@ class Capture:
     start: int
     bars: int
     hits: list[Strike] = field(default_factory=list)
+    pedal_hits: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -48,13 +50,17 @@ class PreviewState:
     redo: bool
     lit: tuple[int, ...]
     last_strike: tuple[int, int] | None
+    sustain: bool
 
 
 class Performance:
     def __init__(self, audio, bank=None):
         self.audio = audio
         self.bank = bank if bank is not None else PresetBank()
+        self.guide_presets = ()
         self.presets = PRESETS + self.bank.custom
+        self.sustain = False
+        self._prepare_layouts(self.bank.custom)
         self.unavailable_sounds = set()
         for voice in self.bank.samples:
             try:
@@ -85,19 +91,27 @@ class Performance:
             with self.lock:
                 self._advance(time.perf_counter())
 
+    def _play_hit(self, hit, bus):
+        if hit.duration is None:
+            self.audio.play(hit.voices, hit.velocity, bus=bus)
+        else:
+            self.audio.play(hit.voices, hit.velocity, bus=bus, duration=hit.duration)
+
     def _advance(self, now):
+        self.audio.advance_releases(now)
         tick = self._counting_in(now) or (self.metronome and self.playback_source != 'project')
         due, click = self.playback.advance(now, tick)
         for hit in due:
-            self.audio.play(hit.voices, hit.velocity, bus='loop')
+            self._play_hit(hit, 'loop')
         if click:
-            self.audio.metronome()
+            beat = floor(self.playback.beat_at(now))
+            self.audio.metronome(accent=beat % BEATS_PER_BAR == 0)
         if self.capture and not self.playback.playing:
             self._finish_recording(now)
         while self.preview and self.preview[0][0] <= now:
             scheduled, hit = self.preview.popleft()
             if now - scheduled < 0.1:
-                self.audio.play(hit.voices, hit.velocity, bus='preview')
+                self._play_hit(hit, 'preview')
 
     def _stop_transport(self, now):
         self.playback.pause(now)
@@ -182,6 +196,7 @@ class Performance:
             return
         base = self.draft.value.confirm()
         if capture.hits:
+            self._settle_pedal_notes(capture, now)
             take = Take(capture.number, capture.start, capture.bars,
                         tuple(sorted(capture.hits, key=lambda hit: hit.beat)))
             base = base.append(take)
@@ -195,25 +210,49 @@ class Performance:
         self.section = latest.start // self.segment_bars
         self._play_draft(now, repeat=latest.repeat)
 
+    @staticmethod
+    def _settle_pedal_notes(capture, now):
+        for index, start in capture.pedal_hits.items():
+            length = min(SUSTAIN_SECONDS, max(.01, now - start))
+            capture.hits[index] = replace(capture.hits[index], duration=length)
+        capture.pedal_hits.clear()
+
+    def _release_pedal(self, now):
+        if not self.sustain:
+            return
+        self.sustain = False
+        self.audio.release_pedal()
+        if self.capture:
+            self._settle_pedal_notes(self.capture, now)
+
     def strike(self, pad, velocity):
         now = time.perf_counter()
         with self.lock:
             note = self.presets[self.preset].pads[pad]
-            self.audio.play(note.voices, velocity)
+            self.held[pad] = (now, velocity)
+            self.last_strike = (pad, velocity)
+            if note.voices == (PEDAL_VOICE,):
+                if self.sustain:
+                    self._release_pedal(now)
+                else:
+                    self.sustain = True
+                return
+            voices = sustained_voices(note.voices) if self.sustain else note.voices
+            self.audio.play(voices, velocity)
             if self.capture:
                 capture = self.capture
                 beat = self.playback.beat_at(now) - capture.start * BEATS_PER_BAR
                 if 0 <= beat < capture.bars * BEATS_PER_BAR:
-                    capture.hits.append(Strike(beat, note.label, note.voices, velocity, capture.number))
-            self.held[pad] = (now, velocity)
-            self.last_strike = (pad, velocity)
+                    if voices != note.voices:
+                        capture.pedal_hits[len(capture.hits)] = now
+                    capture.hits.append(Strike(beat, note.label, voices, velocity, capture.number))
 
     def control(self, key):
         with self.lock:
             now = time.perf_counter()
             self._advance(now)
             if key == 0:
-                self.preset = (self.preset + 1) % len(self.presets)
+                self._select_preset((self.preset + 1) % len(self.presets), now)
                 return
             if self.context == 'project':
                 if key == 1:
@@ -265,12 +304,45 @@ class Performance:
         if new_length:
             self.bank.save_segment_bars(bars)
 
-    def apply_teaching_step(self, step):
+    def _prepare_layouts(self, layouts):
+        voices = {voice for layout in layouts for pad in layout.pads for voice in pad.voices}
+        if PEDAL_VOICE in voices:
+            voices.update(sustained_voices(tuple(voices)))
+        self.audio.prepare_voices(voices)
+
+    def _select_preset(self, preset, now):
+        if self.preset != preset:
+            self._release_pedal(now)
+            self.preset = preset
+
+    def _set_guides(self, layouts):
+        self.guide_presets = tuple(dict.fromkeys(layouts))
+        self.presets = PRESETS + self.bank.custom + self.guide_presets
+
+    def clear_teaching_presets(self):
+        with self.lock:
+            if self.preset >= len(PRESETS) + len(self.bank.custom):
+                self._select_preset(2, time.perf_counter())
+            self._set_guides(())
+
+    def apply_teaching_step(self, step, bpm=None, layouts=None):
+        if layouts is not None:
+            self._prepare_layouts(layouts)
         with self.lock:
             if self.capture:
                 raise ValueError('结束本轮录制后再切换教学步骤')
-            self._stop_transport(time.perf_counter())
-            self.section, self.segment_bars, self.preset = step.section, step.bars, step.preset
+            now = time.perf_counter()
+            self._stop_transport(now)
+            if layouts is not None:
+                # Old lesson layouts can be discarded after releasing their notes.
+                self._release_pedal(now)
+                self._set_guides(layouts)
+            mapping = self.presets.index(step.layout) if step.layout else step.preset
+            self._select_preset(mapping, now)
+            self.section, self.segment_bars = step.section, step.bars
+            project = self.project.value
+            if bpm is not None and not project.tracks and not self.draft.value.takes:
+                self.project.commit(replace(project, bpm=bpm))
             self.preview.clear()
             self.audio.stop_bus('preview')
 
@@ -302,7 +374,7 @@ class Performance:
                                 self.playback_source == 'draft' and self.playback.playing, beat,
                                 self.section, self.segment_bars, self.project.value.bpm, hits, bool(capture),
                                 self._counting_in(now), bool(self.draft.undo_stack), bool(self.draft.redo_stack),
-                                tuple(v if now - t < 0.17 else 0 for t, v in self.held), self.last_strike)
+                                tuple(v if now - t < 0.17 else 0 for t, v in self.held), self.last_strike, self.sustain)
 
     @staticmethod
     def _score_hits(score, batch=0):
@@ -310,12 +382,27 @@ class Performance:
                             (note_voice(event['note']),), event['velocity'], batch)
                      for event in score['events'])
 
-    def play_preview(self, score):
+    def _queue_preview(self, hits, bpm):
         with self.lock:
             self.audio.stop_bus('preview')
             start = time.perf_counter()
-            self.preview = deque((start + hit.beat * 60 / score['bpm'], hit)
-                                 for hit in self._score_hits(score))
+            self.preview = deque((start + hit.beat * 60 / bpm, hit) for hit in hits)
+
+    def play_preview(self, score):
+        self.audio.prepare_note_voices(event['note'] for event in score['events'])
+        self._queue_preview(self._score_hits(score), score['bpm'])
+
+    def play_drum_preview(self, plan):
+        first = (plan.window.first_bar - 1) * BEATS_PER_BAR
+        if plan.melody:
+            self.audio.prepare_note_voices(note.pitch for note in plan.melody)
+        hits = [Strike(note.beat - first, note_name(note.pitch), (note_voice(note.pitch),), note.velocity, 0)
+                for note in plan.melody]
+        for step in plan.teaching.steps[:len(plan.rounds)]:
+            for cue in step.cues:
+                pad = PRESETS[step.preset].pads[cue.pad]
+                hits.append(Strike(cue.beat - first, pad.label, pad.voices, cue.velocity, 0))
+        self._queue_preview(sorted(hits, key=lambda hit: hit.beat), plan.bpm)
 
     def stop_preview(self):
         with self.lock:
@@ -323,6 +410,7 @@ class Performance:
             self.audio.stop_bus('preview')
 
     def append_score(self, score):
+        self.audio.prepare_note_voices(event['note'] for event in score['events'])
         with self.lock:
             if self.capture:
                 raise ValueError('结束录制后再加入乐谱')
@@ -371,8 +459,9 @@ class Performance:
                 self._stop_transport(time.perf_counter())
 
     def project_audio(self, project):
+        voices = project_voices(project)
+        self.audio.prepare_voices(voices)
         with self.lock:
-            voices = project_voices(project)
             missing = voices - self.audio.sounds.keys()
             if missing:
                 raise ValueError('作品有缺失的音色，请恢复采样后重试')
@@ -380,7 +469,8 @@ class Performance:
         return {voice: sound.get_raw() for voice, sound in sounds.items()}
 
     def load_project(self, project, samples):
-        sounds = {voice: self.audio.mixer.Sound(buffer=pcm) for voice, pcm in samples.items()}
+        self.audio.prepare_voices(project_voices(project))
+        sounds = {voice: self.audio.sound_from_pcm(pcm) for voice, pcm in samples.items()}
         with self.lock:
             self._stop_transport(time.perf_counter())
             self.audio.sounds.update(sounds)
@@ -417,16 +507,20 @@ class Performance:
 
     def select(self, preset):
         with self.lock:
-            self.preset = preset
+            self._select_preset(preset, time.perf_counter())
+
+    def is_custom_preset(self, index):
+        return len(PRESETS) <= index < len(PRESETS) + len(self.bank.custom)
 
     def save_preset(self, base_index, name=None, pad_index=None, pad=None, sample=None, sound=None):
         base = self.presets[base_index]
-        if name is None and base_index < len(PRESETS):
-            raise ValueError('请将内置预设另存为自定义预设')
+        if name is None and not self.is_custom_preset(base_index):
+            raise ValueError('请将该布局另存为自定义预设')
         pads = list(base.pads)
         if pad_index is not None:
             pads[pad_index] = pad
         preset = Preset(name if name is not None else base.name, '自定义', USER_COLOR, tuple(pads))
+        self._prepare_layouts((preset,))
         index = None if name is not None else base_index - len(PRESETS)
         custom_index = self.bank.save_preset(preset, index=index, sample=sample)
         with self.lock:
@@ -434,7 +528,8 @@ class Performance:
                 voice = sample.voice
                 self.audio.sounds[voice] = sound
                 self.unavailable_sounds.discard(voice)
-            self.presets = PRESETS + self.bank.custom
+            self._release_pedal(time.perf_counter())
+            self._set_guides(self.guide_presets)
             self.preset = len(PRESETS) + custom_index
 
     def close(self):

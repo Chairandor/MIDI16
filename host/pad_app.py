@@ -1,18 +1,21 @@
 """MIDI16 desktop pad. Serial input and loop audio run independently of Tk."""
+import os
 import queue
 import time
 import tkinter as tk
+from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from music_app import SerialLink
-from pad_audio import PRESETS, Pad, PadMixer
+from music_core import note_name
+from pad_audio import MIDI_PITCHES, PEDAL, PRESETS, Pad, PadMixer, note_voice
 from pad_presets import ImportedSample
 from pad_arrange import draft_hits
 from pad_loop import BEATS_PER_BAR, MAX_BARS
 from pad_editor import ProjectEditor
 from pad_session import Performance
-from pad_teaching import PAD_COLORS, PAD_GLOWS
+from pad_teaching import PAD_COLORS, PAD_GLOWS, active_cues
 from pad_theme import BG, PANEL, TILE, TEXT, MUTED, ACCENT, RED, UI_FONT, MONO
 from pad_chat import PadChat
 
@@ -35,7 +38,11 @@ class Desktop:
         self.query_at = 0
         self.display_preset = None
         self.buttons = []
-        self.pads = []
+        self.pad_items = []
+        self.pad_bounds = ()
+        self.pad_styles = [None] * len(KEYS)
+        self.studio_options = {}
+        self.timeline_key = None
         self.preset_buttons = []
         self.pad_menu = None
         self.custom_choices = ()
@@ -104,27 +111,22 @@ class Desktop:
         main.columnconfigure(1, minsize=278)
         main.rowconfigure(0, weight=1)
 
-        grid = tk.Frame(main, bg=BG)
-        grid.grid(row=0, column=0, sticky='nsew', padx=(0, 12))
-        for i in range(4):
-            grid.rowconfigure(i, weight=1, uniform='pad')
-            grid.columnconfigure(i, weight=1, uniform='pad')
-        for index, key in enumerate(KEYS):
-            pad = tk.Frame(grid, bg=TILE, cursor='hand2',
-                           highlightthickness=1, highlightbackground='#3b4858')
-            pad.grid(row=index // 4, column=index % 4, sticky='nsew', padx=3, pady=3)
-            hint = self.label(pad, key.upper(), 12, MUTED, TILE, MONO)
-            hint.pack(anchor='nw', padx=10, pady=(7, 0))
-            label = self.label(pad, size=15, bg=TILE)
-            label.pack(anchor='w', padx=10, expand=True)
-            meter = tk.Canvas(pad, height=3, bg='#394552', bd=0, highlightthickness=0)
-            meter.pack(fill='x', padx=10, pady=(0, 8))
-            for widget in (pad, hint, label, meter):
-                widget.bind('<ButtonPress-1>', lambda event, i=index: self.performance.strike(i, 106))
-                widget.bind('<Button-3>', lambda event, i=index: self.open_pad_menu(event, i))
-                widget.bind('<Enter>', lambda _event, i=index: self._hover_pad(i))
-                widget.bind('<Leave>', lambda _event: self._hover_pad(None))
-            self.pads.append((pad, hint, label, meter))
+        self.pad_canvas = tk.Canvas(main, bg=BG, bd=0, highlightthickness=0, width=1, height=1)
+        self.pad_canvas.grid(row=0, column=0, sticky='nsew', padx=(0, 12))
+        for key in KEYS:
+            tile = self.pad_canvas.create_rectangle(0, 0, 0, 0, fill=TILE, outline='#3b4858')
+            hint = self.pad_canvas.create_text(0, 0, text=key.upper(), anchor='nw',
+                                               font=(MONO, 12), fill=MUTED)
+            label = self.pad_canvas.create_text(0, 0, anchor='w', font=(UI_FONT, 15), fill=TEXT)
+            meter = self.pad_canvas.create_rectangle(0, 0, 0, 0, outline='', fill='#394552')
+            pressure = self.pad_canvas.create_rectangle(0, 0, 0, 0, outline='', state='hidden')
+            self.pad_items.append((tile, hint, label, meter, pressure))
+        self.pad_canvas.bind('<Configure>', self._size_pads)
+        self.pad_canvas.bind('<ButtonPress-1>', self._click_pad)
+        self.pad_canvas.bind('<ButtonPress-3>', self._right_click_pad)
+        self.pad_canvas.bind('<Enter>', self._move_over_pads)
+        self.pad_canvas.bind('<Motion>', self._move_over_pads)
+        self.pad_canvas.bind('<Leave>', lambda event: self._hover_pad(None))
 
         side = tk.Frame(main, bg=PANEL, padx=13, pady=10)
         side.grid(row=0, column=1, sticky='nsew')
@@ -232,11 +234,48 @@ class Desktop:
         for button in (*self.preset_buttons, *self.buttons):
             button.configure(pady=1 if compact else 4)
 
-    def _hover_pad(self, index):
-        self.hovered_pad = index
+    def _size_pads(self, event):
+        width, height = event.width, event.height
+        bounds = []
+        for index, (tile, hint, label, meter, pressure) in enumerate(self.pad_items):
+            row, column = divmod(index, 4)
+            left, right = width * column // 4 + 3, width * (column + 1) // 4 - 4
+            top, bottom = height * row // 4 + 3, height * (row + 1) // 4 - 4
+            bounds.append((left, top, right, bottom))
+            self.pad_canvas.coords(tile, left, top, right, bottom)
+            self.pad_canvas.coords(hint, left + 11, top + 8)
+            self.pad_canvas.coords(label, left + 11, (top + bottom) / 2 + 9)
+            self.pad_canvas.coords(meter, left + 11, bottom - 11, right - 10, bottom - 8)
+            style = self.pad_styles[index]
+            if style is not None and style[-1]:
+                self._position_pressure(pressure, bounds[-1], style[-1])
+        self.pad_bounds = tuple(bounds)
 
-    def start_teaching(self, teaching):
-        self.performance.apply_teaching_step(teaching.steps[0])
+    def _pad_at(self, event):
+        return next((i for i, (left, top, right, bottom) in enumerate(self.pad_bounds)
+                     if left <= event.x <= right and top <= event.y <= bottom), None)
+
+    def _click_pad(self, event):
+        index = self._pad_at(event)
+        if index is not None:
+            self._local_strike(index, 106)
+
+    def _right_click_pad(self, event):
+        index = self._pad_at(event)
+        if index is not None:
+            return self.open_pad_menu(event, index)
+
+    def _move_over_pads(self, event):
+        self._hover_pad(self._pad_at(event))
+
+    def _hover_pad(self, index):
+        if index != self.hovered_pad:
+            self.hovered_pad = index
+            self.pad_canvas.configure(cursor='hand2' if index is not None else '')
+
+    def start_teaching(self, teaching, bpm=None):
+        layouts = tuple(step.layout for step in teaching.steps if step.layout is not None)
+        self.performance.apply_teaching_step(teaching.steps[0], bpm=bpm, layouts=layouts)
         self.teaching, self.teaching_index = teaching, 0
         self.preset_title.pack_forget()
         self.controls_title.pack_forget()
@@ -250,6 +289,7 @@ class Desktop:
         if self.teaching is None:
             return
         self.teaching = None
+        self.performance.clear_teaching_presets()
         self.teaching_box.pack_forget()
         self.preset_title.pack(fill='x', pady=(0, 5), before=self.preset_buttons[0])
         self.controls_title.pack(fill='x', pady=(13, 5), before=self.buttons[0])
@@ -282,10 +322,17 @@ class Desktop:
         if self.teaching is None or state.bars is None:
             return ()
         step = self.teaching.steps[self.teaching_index]
-        if state.preset != step.preset:
-            return ()
+        original = step.layout or PRESETS[step.preset]
+        selected = self.performance.presets[state.preset]
         first = state.section * state.bars * BEATS_PER_BAR
-        return tuple(cue for cue in step.cues if first <= cue.beat < first + state.bars * BEATS_PER_BAR)
+        cues = tuple(cue for cue in step.cues if first <= cue.beat < first + state.bars * BEATS_PER_BAR)
+        if selected == original:
+            return cues
+        positions = {}
+        for index, pad in enumerate(selected.pads):
+            positions.setdefault(pad.voices, index)
+        return tuple(replace(cue, pad=positions[voices]) for cue in cues
+                     if (voices := original.pads[cue.pad].voices) in positions)
 
     def create_preset(self):
         self._save_pad_mapping(self.performance.snapshot().preset, duplicate=True)
@@ -314,6 +361,18 @@ class Desktop:
                 choices.add_command(label=pad.label,
                                     command=lambda item=pad: self._save_pad_mapping(base_index, pad_index, item))
             menu.add_cascade(label=preset.name + ' · ' + preset.detail, menu=choices)
+        pitches = self._menu(menu)
+        for first in range(0, len(MIDI_PITCHES), 12):
+            octave = self._menu(pitches)
+            group = MIDI_PITCHES[first:first + 12]
+            for pitch in group:
+                pad = Pad(note_name(pitch), (note_voice(pitch),))
+                octave.add_command(label=f'{pad.label} · MIDI {pitch}',
+                                   command=lambda item=pad: self._save_pad_mapping(base_index, pad_index, item))
+            pitches.add_cascade(label=f'{note_name(group[0])}–{note_name(group[-1])}', menu=octave)
+        menu.add_cascade(label='钢琴音高', menu=pitches)
+        menu.add_command(label=PEDAL.label,
+                         command=lambda: self._save_pad_mapping(base_index, pad_index, PEDAL))
         if self.performance.bank.samples:
             library = self._menu(menu)
             for voice, label in sorted(self.performance.bank.samples.items(), key=lambda item: item[1].casefold()):
@@ -346,7 +405,7 @@ class Desktop:
 
     def _save_pad_mapping(self, base_index, pad_index=None, pad=None, sample=None, sound=None, duplicate=False):
         name = None
-        if duplicate or base_index < len(PRESETS):
+        if duplicate or not self.performance.is_custom_preset(base_index):
             base = self.performance.presets[base_index].name
             existing = {preset.name.casefold() for preset in self.performance.presets}
             default = f'{base} 自定义'
@@ -404,7 +463,7 @@ class Desktop:
 
     def show_view(self, name):
         self.keys_down.clear()
-        self.hovered_pad = None
+        self._hover_pad(None)
         self.performance.change_view(name)
         self.studio_page.pack_forget()
         self.ai_page.pack_forget()
@@ -452,9 +511,14 @@ class Desktop:
         if key in KEYS and len(key) == 1 and event.widget not in (
                 self.bpm, self.port, self.section_field, self.length_box, self.custom_box):
             if key not in self.keys_down:
-                self.performance.strike(KEYS.index(key), 98)
+                self._local_strike(KEYS.index(key), 98)
             self.keys_down.add(key)
             return 'break'
+
+    def _local_strike(self, index, velocity):
+        self.performance.strike(index, velocity)
+        preset = self.performance.presets[self.performance.preset]
+        self._paint_pad(index, preset, velocity, self.performance.sustain)
 
     def refresh_ports(self):
         from serial.tools.list_ports import comports
@@ -496,6 +560,7 @@ class Desktop:
         self.port.configure(state='readonly')
         self.connect_button.configure(text='连接')
         self.device_text.configure(text=message)
+        self.studio_options.pop(self.device_text, None)
 
     def calibrate(self):
         if self.link and self.hello:
@@ -543,7 +608,7 @@ class Desktop:
             status = f'{self.port.get()} · Pad 已连接 / 四键未握手'
         else:
             status = f'{self.port.get()} · 等待 FPGA 响应'
-        self.device_text.configure(text=status)
+        self._update_widget(self.device_text, text=status)
 
     def apply_bpm(self, _event=None):
         try:
@@ -569,11 +634,18 @@ class Desktop:
 
     def poll(self):
         self._refresh()
-        self.timer = self.root.after(33, self.poll)
+        interval = 16 if self.active_view == 'studio' else 33
+        self.timer = self.root.after(interval, self.poll)
+
+    def _update_widget(self, widget, **options):
+        previous = self.studio_options.get(widget)
+        if options != previous:
+            widget.configure(**options)
+            self.studio_options[widget] = options
 
     def _refresh(self):
         self._poll_serial(time.perf_counter())
-        self.calibrate_button.configure(state='normal' if self.link and self.hello else 'disabled')
+        self._update_widget(self.calibrate_button, state='normal' if self.link and self.hello else 'disabled')
         self.editor_page.poll()
         if self.active_view != 'studio':
             return
@@ -583,11 +655,12 @@ class Desktop:
             self.bpm.set(state.bpm)
             self.display_bpm = state.bpm
         cues = self._teaching_cues(state)
-        hot = {cue.pad for cue in cues if state.playing and
-               -.10 <= cue.beat - state.beat <= state.bpm * .42 / 60}
+        active = active_cues(cues, state.beat, state.bpm, state.playing and not state.counting_in)
+        hot = {cue.pad for cue in active}
         if self.teaching is not None:
-            self.previous_step.configure(state='normal' if self.teaching_index and not state.recording else 'disabled')
-            self.next_step.configure(state='disabled' if state.recording else 'normal')
+            self._update_widget(self.previous_step,
+                                state='normal' if self.teaching_index and not state.recording else 'disabled')
+            self._update_widget(self.next_step, state='disabled' if state.recording else 'normal')
         if self.display_section != state.section:
             self.section_field.set(state.section + 1)
             self.display_section = state.section
@@ -597,8 +670,8 @@ class Desktop:
                 self.length_box.current(state.bars - 1)
             else:
                 self.length_box.set('选择段长')
-        self.section_field.configure(state='disabled' if state.recording else 'normal')
-        self.length_box.configure(state='disabled' if state.recording else 'readonly')
+        self._update_widget(self.section_field, state='disabled' if state.recording else 'normal')
+        self._update_widget(self.length_box, state='disabled' if state.recording else 'readonly')
         presets = self.performance.presets
         selected = presets[preset]
         choices = tuple(entry.name for entry in presets[len(PRESETS):])
@@ -615,85 +688,148 @@ class Desktop:
             for i, button in enumerate(self.preset_buttons):
                 button.configure(bg=selected.color if i == preset else TILE,
                                  fg=BG if i == preset else TEXT)
-            for i, (_, _, label, _) in enumerate(self.pads):
+            for i, (_, _, label, _, _) in enumerate(self.pad_items):
                 name = selected.pads[i].label
-                label.configure(text=name if len(name) <= 16 else name[:15] + '…')
-        for index, ((frame, hint, label, meter), velocity) in enumerate(zip(self.pads, lit, strict=True)):
-            glowing = bool(velocity)
-            tint = selected.color
-            color = '#304856' if glowing else TILE
-            if self.teaching is not None:
-                glowing = glowing or index in hot or index == self.hovered_pad
-                tint = PAD_COLORS[index]
-                color = PAD_GLOWS[index] if glowing else TILE
-            frame.configure(bg=color, highlightbackground=tint if glowing else '#3b4858')
-            hint.configure(bg=color, fg=tint if glowing else MUTED)
-            label.configure(bg=color)
-            meter.delete('all')
-            if velocity:
-                meter.create_rectangle(0, 0, meter.winfo_width() * velocity / 127, 3,
-                                       fill=tint, outline='')
-        self.strength.configure(text=f'力度  {strength[1]:3d} / 127' if strength else '力度  —')
-        self.buttons[1].configure(text='KEY1  /  F2     ' + ('暂停' if state.playing else '播放'),
-                                  state='normal' if state.bars else 'disabled')
+                self.pad_canvas.itemconfigure(label, text=name if len(name) <= 16 else name[:15] + '…')
+        for index, velocity in enumerate(lit):
+            self._paint_pad(index, selected, velocity, state.sustain, index in hot)
+        self._update_widget(self.strength, text=f'力度  {strength[1]:3d} / 127' if strength else '力度  —')
+        self._update_widget(self.buttons[1], text='KEY1  /  F2     ' + ('暂停' if state.playing else '播放'),
+                            state='normal' if state.bars else 'disabled')
         recording = state.recording and not state.counting_in
         record_label = f'结束第 {len(state.draft.takes) + 1} 轮' if recording else '录制'
-        self.buttons[2].configure(text='KEY2  /  F3     ' + record_label,
-                                  fg=RED if recording else TEXT,
-                                  state='normal' if state.bars else 'disabled')
+        self._update_widget(self.buttons[2], text='KEY2  /  F3     ' + record_label,
+                            fg=RED if recording else TEXT, state='normal' if state.bars else 'disabled')
         pending = state.unplaced.takes[-1] if state.unplaced.pending else None
         cycle_label = '关循环' if pending and pending.repeat else '循环本轮'
-        self.buttons[3].configure(text='KEY3  /  F4     ' + cycle_label,
-                                  state='normal' if pending and state.bars and not state.recording else 'disabled',
-                                  fg=ACCENT if pending and pending.repeat else TEXT)
+        self._update_widget(self.buttons[3], text='KEY3  /  F4     ' + cycle_label,
+                            state='normal' if pending and state.bars and not state.recording else 'disabled',
+                            fg=ACCENT if pending and pending.repeat else TEXT)
         for button, allowed in ((self.draft_undo, state.undo), (self.draft_redo, state.redo),
                                 (self.import_button, bool(state.unplaced.takes))):
-            button.configure(state='normal' if allowed and not state.recording else 'disabled')
-        self.transport_text.configure(text=f'第 {state.section + 1} 段', fg=RED if recording else TEXT)
-        self._draw_timeline(state, selected.color, cues, hot)
+            self._update_widget(button, state='normal' if allowed and not state.recording else 'disabled')
+        self._update_widget(self.transport_text, text=f'第 {state.section + 1} 段', fg=RED if recording else TEXT)
+        self._draw_timeline(state, selected.color, cues, active)
 
-    def _draw_timeline(self, state, color, cues, hot):
-        canvas = self.timeline
-        canvas.delete('all')
-        if state.bars is None:
+    def _paint_pad(self, index, preset, velocity, sustain, target=False):
+        tile, hint, _, _, pressure = self.pad_items[index]
+        glowing = bool(velocity) or (sustain and preset.pads[index].voices == PEDAL.voices)
+        tint = preset.color
+        color = '#304856' if glowing else TILE
+        if self.teaching is not None:
+            glowing = glowing or target or index == self.hovered_pad
+            tint = PAD_COLORS[index]
+            color = PAD_GLOWS[index] if glowing else TILE
+        style = color, tint, glowing, velocity
+        previous = self.pad_styles[index]
+        if previous == style:
             return
+        self.pad_styles[index] = style
+        if previous is None or previous[:3] != style[:3]:
+            self.pad_canvas.itemconfigure(tile, fill=color, outline=tint if glowing else '#3b4858')
+            self.pad_canvas.itemconfigure(hint, fill=tint if glowing else MUTED)
+        if velocity:
+            if self.pad_bounds:
+                self._position_pressure(pressure, self.pad_bounds[index], velocity)
+            self.pad_canvas.itemconfigure(pressure, fill=tint, state='normal')
+        elif previous is not None and previous[-1]:
+            self.pad_canvas.itemconfigure(pressure, state='hidden')
+
+    def _position_pressure(self, item, bounds, velocity):
+        left, _, right, bottom = bounds
+        start = left + 11
+        end = start + max(0, right - 10 - start) * velocity / 127
+        self.pad_canvas.coords(item, start, bottom - 11, end, bottom - 8)
+
+    def _draw_timeline(self, state, color, cues, active):
+        canvas = self.timeline
         width = max(1, canvas.winfo_width() - 4)
+        layout = (width, state.section, state.bars, color, state.unplaced, cues, self.teaching is not None)
+        if state.bars is None:
+            if self.timeline_key != layout:
+                canvas.delete('all')
+                self.timeline_key = layout
+            return
+
         bars = state.bars
         offset = state.section * bars
         first = offset * BEATS_PER_BAR
         end = first + bars * BEATS_PER_BAR
         beat_width = width / (bars * BEATS_PER_BAR)
+        if self.timeline_key != layout:
+            self.timeline_key = layout
+            self._build_timeline(bars, offset, first, end, beat_width, state.unplaced, color, cues)
+
+        current = None
+        if state.playing and not state.counting_in and first <= state.beat < end:
+            current = int((state.beat - first) // BEATS_PER_BAR)
+        if current != self.timeline_bar:
+            if self.timeline_bar is not None:
+                canvas.itemconfigure(self.timeline_cells[self.timeline_bar], fill=TILE)
+            if current is not None:
+                canvas.itemconfigure(self.timeline_cells[current], fill='#3d5360')
+            self.timeline_bar = current
+
+        lit = {item for cue, item in self.timeline_marks if cue in active}
+        for item in self.timeline_lit ^ lit:
+            canvas.itemconfigure(item, outline=TEXT if item in lit else '')
+        self.timeline_lit = lit
+
+        if state.captured != self.timeline_capture:
+            prefix = len(self.timeline_capture)
+            if state.captured[:prefix] != self.timeline_capture:
+                canvas.delete('captured_hit')
+                prefix = 0
+            for hit in state.captured[prefix:]:
+                if first <= hit.beat < end:
+                    x = 2 + (hit.beat - first) * beat_width
+                    canvas.create_line(x, 30, x, 34, fill=RED, width=2, tags='captured_hit')
+            canvas.tag_raise(self.timeline_cursor)
+            self.timeline_capture = state.captured
+
+        x = 2 + (state.beat - first) * beat_width
+        visible = 2 <= x <= width + 2
+        if visible and self.timeline_cursor_x != x:
+            self.timeline_cursor_x = x
+            canvas.coords(self.timeline_cursor, x, 5, x, 64 if self.teaching is not None else 36)
+        cursor_style = ('normal' if visible else 'hidden', color if state.playing else MUTED)
+        if self.timeline_cursor_style != cursor_style:
+            self.timeline_cursor_style = cursor_style
+            canvas.itemconfigure(self.timeline_cursor, state=cursor_style[0], fill=cursor_style[1])
+
+    def _build_timeline(self, bars, offset, first, end, beat_width, draft, color, cues):
+        canvas = self.timeline
+        canvas.delete('all')
+        self.timeline_bar = None
+        self.timeline_cells = []
+        self.timeline_marks = []
+        self.timeline_lit = set()
+        self.timeline_capture = ()
+        self.timeline_cursor_style = None
+        self.timeline_cursor_x = None
         bar_width = beat_width * BEATS_PER_BAR
         for bar in range(bars):
-            absolute = offset + bar
             x = 2 + bar * bar_width
-            current = (state.playing and not state.counting_in and
-                       int(state.beat) // BEATS_PER_BAR == absolute)
-            canvas.create_rectangle(x, 8, x + bar_width - 3, 34, outline='',
-                                    fill='#3d5360' if current else TILE, tags='bar_cell')
-            canvas.create_text(x + 6, 19, anchor='w', text=str(absolute + 1), fill=TEXT,
+            self.timeline_cells.append(canvas.create_rectangle(
+                x, 8, x + bar_width - 3, 34, outline='', fill=TILE, tags='bar_cell'))
+            canvas.create_text(x + 6, 19, anchor='w', text=str(offset + bar + 1), fill=TEXT,
                                font=(MONO, 10), tags='bar_label')
             for tick in range(1, BEATS_PER_BAR):
                 tick_x = x + tick * beat_width
                 canvas.create_line(tick_x, 27, tick_x, 33, fill='#657485')
-        for hits, tint in ((draft_hits(state.unplaced, first, end), color), (state.captured, RED)):
-            for hit in hits:
-                if first <= hit.beat < end:
-                    x = 2 + (hit.beat - first) * beat_width
-                    canvas.create_line(x, 30, x, 34, fill=tint, width=2)
+        for hit in draft_hits(draft, first, end):
+            x = 2 + (hit.beat - first) * beat_width
+            canvas.create_line(x, 30, x, 34, fill=color, width=2)
         rows = {}
         for cue in cues:
             slot = rows.get(cue.beat, 0)
             rows[cue.beat] = slot + 1
             x = 2 + (cue.beat - first) * beat_width
             y = 44 + 9 * slot
-            active = cue.pad in hot and -.10 <= cue.beat - state.beat <= state.bpm * .42 / 60
-            canvas.create_rectangle(x, y, x + 7, y + 7, fill=PAD_COLORS[cue.pad],
-                                    outline=TEXT if active else '', tags=('teaching_cue', f'pad:{cue.pad}'))
-        x = 2 + (state.beat - first) * beat_width
-        if 2 <= x <= width + 2:
-            height = 64 if self.teaching is not None else 36
-            canvas.create_line(x, 5, x, height, fill=color if state.playing else MUTED, width=2)
+            mark = canvas.create_rectangle(x, y, x + 7, y + 7, fill=PAD_COLORS[cue.pad],
+                                           outline='', tags=('teaching_cue', f'pad:{cue.pad}'))
+            self.timeline_marks.append((cue, mark))
+        self.timeline_cursor = canvas.create_line(0, 0, 0, 0, width=2, state='hidden')
 
     def close(self):
         if self.editor_page.task is not None:
@@ -714,7 +850,7 @@ def main():
     root = tk.Tk()
     root.withdraw()
     try:
-        performance = Performance(PadMixer())
+        performance = Performance(PadMixer(os.getenv("MIDI16_AUDIO_DEVICE") or None))
     except Exception as exc:
         messagebox.showerror('MIDI16', f'无法打开音频引擎。\n{exc}')
         root.destroy()
