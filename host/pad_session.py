@@ -13,6 +13,9 @@ from pad_loop import BEATS_PER_BAR, MAX_BARS, Playback
 from pad_presets import PresetBank, USER_COLOR
 
 
+QUANTIZE_DIVISIONS = 4  # Four grid positions per quarter-note beat.
+
+
 def _project_range_hits(project, first, limit, begin, end, repeat):
     if not repeat:
         return project_hits(project, begin, min(end, limit))
@@ -29,6 +32,7 @@ class Capture:
     number: int
     start: int
     bars: int
+    quantize: bool
     hits: list[Strike] = field(default_factory=list)
     pedal_hits: dict[int, float] = field(default_factory=dict)
 
@@ -78,6 +82,7 @@ class Performance:
         self.project_range = (0, 1, False)
         self.preset = 0
         self.metronome = False
+        self.quantize = False
         self.held = [(0.0, 0)] * 16
         self.last_strike = None
         self.preview = deque()
@@ -180,7 +185,8 @@ class Performance:
         if self.segment_bars is None:
             return
         number = len(self.draft.value.takes) + 1
-        self.capture = Capture(number, self.section * self.segment_bars, self.segment_bars)
+        self.capture = Capture(number, self.section * self.segment_bars, self.segment_bars,
+                               quantize=self.quantize)
         self._play_draft(now, count_in=True)
         self._advance(now)
 
@@ -197,8 +203,14 @@ class Performance:
         base = self.draft.value.confirm()
         if capture.hits:
             self._settle_pedal_notes(capture, now)
-            take = Take(capture.number, capture.start, capture.bars,
-                        tuple(sorted(capture.hits, key=lambda hit: hit.beat)))
+            hits = sorted(capture.hits, key=lambda hit: hit.beat)
+            if capture.quantize:
+                divisions = QUANTIZE_DIVISIONS
+                # The end of the take belongs to the next segment.
+                last = capture.bars * BEATS_PER_BAR * divisions - 1
+                hits = [replace(hit, beat=min(last, floor(hit.beat * divisions + .5)) / divisions)
+                        for hit in hits]
+            take = Take(capture.number, capture.start, capture.bars, tuple(hits))
             base = base.append(take)
         self.draft.commit(base)
 
@@ -361,6 +373,10 @@ class Performance:
     def set_metronome(self, enabled):
         with self.lock:
             self.metronome = enabled
+
+    def set_quantize(self, enabled):
+        with self.lock:
+            self.quantize = enabled
 
     def snapshot(self):
         with self.lock:

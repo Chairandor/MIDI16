@@ -192,6 +192,13 @@ class Desktop:
                        activebackground=PANEL, activeforeground=ACCENT, selectcolor=TILE,
                        command=lambda: self.performance.set_metronome(self.tick_option.get()),
                        font=(UI_FONT, 10), bd=0).pack(side='right', padx=(10, 0))
+        self.quantize_option = tk.BooleanVar(value=False)
+        self.quantize_button = tk.Checkbutton(
+            options, text='节拍校正', variable=self.quantize_option, bg=PANEL, fg=TEXT,
+            activebackground=PANEL, activeforeground=ACCENT, selectcolor=TILE,
+            command=lambda: self.performance.set_quantize(self.quantize_option.get()),
+            font=(UI_FONT, 10), bd=0)
+        self.quantize_button.pack(side='right', padx=(10, 0))
         self.label(options, 'BPM', 10, MUTED, PANEL, MONO).pack(side='right', padx=(0, 5))
         self.bpm = ttk.Spinbox(options, from_=40, to=200, width=5, command=self.apply_bpm)
         self.display_bpm = self.performance.snapshot().bpm
@@ -670,6 +677,7 @@ class Desktop:
                 self.length_box.current(state.bars - 1)
             else:
                 self.length_box.set('选择段长')
+        self._update_widget(self.quantize_button, state='disabled' if state.recording else 'normal')
         self._update_widget(self.section_field, state='disabled' if state.recording else 'normal')
         self._update_widget(self.length_box, state='disabled' if state.recording else 'readonly')
         presets = self.performance.presets

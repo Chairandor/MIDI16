@@ -338,6 +338,58 @@ class SessionTests(unittest.TestCase):
                 perf.close()
 
     @mock.patch.object(Performance, '_run', return_value=None)
+    def test_quantize_only_changes_recorded_onsets_and_keeps_hits_in_the_take(self, _worker):
+        with tempfile.TemporaryDirectory() as directory, mock.patch('pad_session.time.perf_counter', return_value=10) as now:
+            audio = mock.Mock()
+            perf = Performance(audio, PresetBank(directory))
+            try:
+                perf.set_bpm(120)
+                perf.set_section(1, 1)
+                perf.set_quantize(True)
+                perf.control(2)
+                now.return_value = 11.98
+                perf.strike(0, 109)
+                self.assertFalse(perf.snapshot().captured)
+
+                now.return_value = 12.05
+                perf.strike(0, 60)
+                audio.play.assert_called_with(('a-kick',), 60)
+                self.assertAlmostEqual(perf.snapshot().captured[0].beat, 4.10)
+                now.return_value = 12.28
+                perf.strike(1, 89)
+                perf.strike(2, 95)
+                now.return_value = 12.82
+                perf.strike(3, 77)
+                now.return_value = 13.98
+                perf.strike(0, 100)
+                now.return_value = 14
+                with perf.lock:
+                    perf._advance(now.return_value)
+
+                take, = perf.snapshot().draft.takes
+                self.assertEqual(take.start, 1)
+                self.assertEqual([(h.beat, h.velocity) for h in take.hits],
+                                 [(0, 60), (.5, 89), (.5, 95), (1.75, 77), (3.75, 100)])
+                self.assertEqual([h.voices for h in take.hits[1:3]],
+                                 [('a-snare',), ('a-hihat-closed',)])
+
+                perf.set_quantize(False)
+                perf.control(2)
+                now.return_value = 16.29
+                perf.strike(1, 80)
+                now.return_value = 16.75
+                perf.control(2)
+                original, uncorrected = perf.snapshot().draft.takes
+                self.assertEqual(original, take)
+                self.assertAlmostEqual(uncorrected.hits[0].beat, .58)
+                perf.add_track(3, 1)
+                project = perf.project_snapshot()[0]
+                self.assertEqual([h.beat for h in project_hits(project) if h.batch == 1],
+                                 [12, 12.5, 12.5, 13.75, 15.75])
+            finally:
+                perf.close()
+
+    @mock.patch.object(Performance, '_run', return_value=None)
     def test_studio_wraps_project_backing_to_the_same_section(self, _worker):
         with tempfile.TemporaryDirectory() as directory, mock.patch('pad_session.time.perf_counter', return_value=10):
             audio = mock.Mock()
